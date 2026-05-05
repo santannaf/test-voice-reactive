@@ -1,0 +1,702 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Story Voice Lab</title>
+    <style>
+        :root {
+            --ink: #241b16;
+            --paper: #fff8e8;
+            --leaf: #2f6f4e;
+            --sky: #81c7d4;
+            --berry: #b8325f;
+            --sun: #f5b84b;
+            --line: #e2cfa9;
+            --muted: #75675d;
+            --shadow: 0 18px 40px rgba(36, 27, 22, .16);
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            min-height: 100vh;
+            color: var(--ink);
+            background:
+                    radial-gradient(circle at 12% 20%, rgba(245, 184, 75, .35), transparent 24rem),
+                    radial-gradient(circle at 84% 14%, rgba(129, 199, 212, .42), transparent 22rem),
+                    linear-gradient(135deg, #fff8e8 0%, #f7efd7 48%, #eaf4df 100%);
+            font-family: Georgia, "Times New Roman", serif;
+        }
+
+        button,
+        input {
+            font: inherit;
+        }
+
+        .shell {
+            width: min(1120px, calc(100vw - 32px));
+            margin: 0 auto;
+            padding: 32px 0;
+        }
+
+        .topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            padding-bottom: 22px;
+        }
+
+        .brand {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .brand strong {
+            font-size: clamp(2rem, 5vw, 4.6rem);
+            line-height: .9;
+            letter-spacing: 0;
+        }
+
+        .brand span {
+            color: var(--muted);
+            font-size: 1rem;
+        }
+
+        .status {
+            min-width: 154px;
+            border: 2px solid var(--line);
+            border-radius: 999px;
+            padding: 10px 16px;
+            background: rgba(255, 248, 232, .76);
+            text-align: center;
+            font-weight: 700;
+        }
+
+        .stage {
+            display: grid;
+            grid-template-columns: minmax(0, 420px) minmax(0, 1fr);
+            gap: 22px;
+            align-items: start;
+        }
+
+        .panel {
+            border: 2px solid var(--line);
+            border-radius: 8px;
+            background: rgba(255, 252, 242, .78);
+            box-shadow: var(--shadow);
+        }
+
+        .controls {
+            padding: 22px;
+            display: grid;
+            gap: 18px;
+            align-self: start;
+        }
+
+        label {
+            display: grid;
+            gap: 8px;
+            font-weight: 700;
+        }
+
+        input {
+            width: 100%;
+            border: 2px solid var(--line);
+            border-radius: 8px;
+            padding: 13px 14px;
+            color: var(--ink);
+            background: #fffdf7;
+            outline: none;
+        }
+
+        input:focus {
+            border-color: var(--leaf);
+            box-shadow: 0 0 0 4px rgba(47, 111, 78, .14);
+        }
+
+        .buttons {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 10px;
+            align-items: stretch;
+        }
+
+        button {
+            width: 100%;
+            height: 48px;
+            min-height: 48px;
+            max-height: 48px;
+            border: 0;
+            border-radius: 8px;
+            color: #fff;
+            background: var(--leaf);
+            cursor: pointer;
+            font-weight: 800;
+            line-height: 1;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            transition: transform .18s ease, filter .18s ease;
+        }
+
+        button:hover:not(:disabled) {
+            transform: translateY(-1px);
+            filter: brightness(1.04);
+        }
+
+        button:disabled {
+            cursor: not-allowed;
+            opacity: .48;
+        }
+
+        button.secondary {
+            color: var(--ink);
+            background: var(--sun);
+        }
+
+        button.danger {
+            background: var(--berry);
+        }
+
+        .meter {
+            height: 14px;
+            overflow: hidden;
+            border: 2px solid var(--line);
+            border-radius: 999px;
+            background: #fffdf7;
+        }
+
+        .meter span {
+            display: block;
+            width: 0;
+            height: 100%;
+            background: linear-gradient(90deg, var(--sky), var(--leaf), var(--sun));
+            transition: width .08s linear;
+        }
+
+        .storybook {
+            height: min(680px, calc(100vh - 138px));
+            min-height: 420px;
+            display: grid;
+            grid-template-rows: auto 1fr;
+            overflow: hidden;
+        }
+
+        .storybook header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 18px 20px;
+            border-bottom: 2px solid var(--line);
+            background: rgba(255, 248, 232, .88);
+        }
+
+        .storybook h1 {
+            margin: 0;
+            font-size: 1.25rem;
+            letter-spacing: 0;
+        }
+
+        .event-count {
+            color: var(--muted);
+            font-size: .95rem;
+        }
+
+        .events {
+            min-height: 0;
+            padding: 18px;
+            overflow: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .event {
+            max-width: 86%;
+            border: 2px solid var(--line);
+            border-radius: 8px;
+            padding: 12px 14px;
+            background: #fffdf7;
+            line-height: 1.42;
+        }
+
+        .event.agent {
+            align-self: flex-start;
+            border-color: rgba(47, 111, 78, .45);
+        }
+
+        .event.user {
+            align-self: flex-end;
+            border-color: rgba(129, 199, 212, .7);
+            background: #f4fbfc;
+        }
+
+        .event.system {
+            align-self: center;
+            max-width: 100%;
+            color: var(--muted);
+            background: rgba(255, 248, 232, .9);
+        }
+
+        .event.tool {
+            align-self: center;
+            max-width: 100%;
+            color: var(--ink);
+            border-color: rgba(245, 184, 75, .85);
+            background: #fff7d8;
+        }
+
+        .event.error {
+            align-self: center;
+            max-width: 100%;
+            color: #7b1433;
+            border-color: rgba(184, 50, 95, .42);
+            background: #fff1f5;
+        }
+
+        .event small {
+            display: block;
+            margin-bottom: 5px;
+            color: var(--muted);
+            font-weight: 800;
+            text-transform: uppercase;
+            font-size: .7rem;
+            letter-spacing: .08em;
+        }
+
+        @media (max-width: 840px) {
+            .topbar,
+            .stage {
+                grid-template-columns: 1fr;
+            }
+
+            .topbar {
+                align-items: flex-start;
+                flex-direction: column;
+            }
+
+            .status {
+                width: 100%;
+            }
+
+            .buttons {
+                grid-template-columns: 1fr;
+            }
+
+            .storybook {
+                height: min(620px, calc(100vh - 280px));
+                min-height: 420px;
+            }
+        }
+    </style>
+</head>
+<body>
+<main class="shell">
+    <section class="topbar">
+        <div class="brand">
+            <strong>Story Voice Lab</strong>
+        </div>
+        <div class="status" id="status">desconectado</div>
+    </section>
+
+    <section class="stage">
+        <aside class="panel controls">
+            <div class="buttons">
+                <button id="connectBtn">Conectar</button>
+                <button id="disconnectBtn" class="danger" disabled>Desconectar</button>
+                <button id="micBtn" class="secondary" disabled>Microfone</button>
+                <button id="clearBtn" class="secondary">Limpar</button>
+            </div>
+
+            <div>
+                <label>Nível do microfone</label>
+                <div class="meter"><span id="level"></span></div>
+            </div>
+        </aside>
+
+        <section class="panel storybook">
+            <header>
+                <h1>Conversa</h1>
+                <span class="event-count" id="eventCount">0 eventos</span>
+            </header>
+            <div class="events" id="events"></div>
+        </section>
+    </section>
+</main>
+
+<script>
+    const statusEl = document.querySelector("#status");
+    const eventsEl = document.querySelector("#events");
+    const eventCountEl = document.querySelector("#eventCount");
+    const connectBtn = document.querySelector("#connectBtn");
+    const disconnectBtn = document.querySelector("#disconnectBtn");
+    const micBtn = document.querySelector("#micBtn");
+    const clearBtn = document.querySelector("#clearBtn");
+    const levelEl = document.querySelector("#level");
+
+    const TARGET_SAMPLE_RATE = 16000;
+    let socket;
+    let audioContext;
+    let mediaStream;
+    let sourceNode;
+    let processorNode;
+    let recording = false;
+    let eventCount = 0;
+    let nextPlaybackTime = 0;
+    let intentionalDisconnect = false;
+    let lastError = null;
+    let lastNativeAudioAt = 0;
+    let audioChunkCount = 0;
+
+    connectBtn.addEventListener("click", connect);
+    disconnectBtn.addEventListener("click", disconnect);
+    micBtn.addEventListener("click", toggleMicrophone);
+    clearBtn.addEventListener("click", clearEvents);
+
+    async function connect() {
+        if (socket && socket.readyState === WebSocket.OPEN) return;
+
+        intentionalDisconnect = false;
+        lastError = null;
+        await prepareAudioContext();
+        setStatus("conectando");
+        socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/voice`);
+
+        socket.addEventListener("open", () => {
+            setStatus("conectando elevenlabs");
+            connectBtn.disabled = true;
+            disconnectBtn.disabled = false;
+            micBtn.disabled = true;
+            // Inicia a conversa no backend; o microfone só liga quando a ElevenLabs responde ready.
+            sendJson({type: "start"});
+            console.info("Local WebSocket opened. Waiting for ElevenLabs.");
+        });
+
+        socket.addEventListener("message", event => handleServerMessage(JSON.parse(event.data)));
+        socket.addEventListener("close", () => {
+            stopMicrophone();
+            setStatus(lastError && !intentionalDisconnect ? "erro" : "desconectado");
+            connectBtn.disabled = false;
+            disconnectBtn.disabled = true;
+            micBtn.disabled = true;
+            console.info(lastError && !intentionalDisconnect ? `Local WebSocket closed after error: ${lastError}` : "Local WebSocket closed.");
+        });
+        socket.addEventListener("error", () => {
+            lastError = "Falha no WebSocket local.";
+            setStatus("erro");
+            console.error("Falha no WebSocket local.");
+        });
+    }
+
+    function disconnect() {
+        intentionalDisconnect = true;
+        stopMicrophone();
+        sendJson({type: "stop"});
+        if (socket) socket.close();
+    }
+
+    async function toggleMicrophone() {
+        if (recording) {
+            stopMicrophone();
+            return;
+        }
+
+        await startMicrophone();
+    }
+
+    async function startMicrophone() {
+        if (recording) return;
+        audioChunkCount = 0;
+
+        try {
+            // Captura o microfone do navegador em mono para transformar em PCM 16 kHz.
+            audioContext = audioContext || new AudioContext();
+            await audioContext.resume();
+            mediaStream = await navigator.mediaDevices.getUserMedia({
+                audio: {
+                    channelCount: 1,
+                    echoCancellation: true,
+                    noiseSuppression: true,
+                    autoGainControl: true
+                }
+            });
+        } catch (error) {
+            lastError = `Microfone não autorizado ou indisponível: ${error.message}`;
+            setStatus("erro");
+            micBtn.disabled = false;
+            console.error(lastError);
+            return;
+        }
+
+        sourceNode = audioContext.createMediaStreamSource(mediaStream);
+        processorNode = audioContext.createScriptProcessor(4096, 1, 1);
+
+        processorNode.onaudioprocess = event => {
+            if (!recording || !isSocketOpen()) return;
+
+            const input = event.inputBuffer.getChannelData(0);
+            levelEl.style.width = `${Math.min(100, rms(input) * 220)}%`;
+
+            const downsampled = downsample(input, audioContext.sampleRate, TARGET_SAMPLE_RATE);
+            const pcm16 = floatToPcm16(downsampled);
+            // Cada frame de áudio vai para o backend como base64 pelo WebSocket local.
+            if (sendJson({type: "audio", audio: arrayBufferToBase64(pcm16.buffer)})) {
+                audioChunkCount += 1;
+                if (audioChunkCount <= 5 || audioChunkCount % 50 === 0) {
+                    console.debug("Browser audio sent to backend", {audioChunkCount});
+                }
+            }
+        };
+
+        sourceNode.connect(processorNode);
+        processorNode.connect(audioContext.destination);
+        recording = true;
+        micBtn.textContent = "Parar";
+        console.info("Microfone ativo.");
+    }
+
+    async function prepareAudioContext() {
+        try {
+            audioContext = audioContext || new AudioContext({sampleRate: TARGET_SAMPLE_RATE});
+            await audioContext.resume();
+        } catch (error) {
+            console.error(`Não foi possível preparar áudio: ${error.message}`);
+        }
+    }
+
+    function stopMicrophone() {
+        recording = false;
+        levelEl.style.width = "0";
+        micBtn.textContent = "Microfone";
+
+        if (processorNode) {
+            processorNode.disconnect();
+            processorNode.onaudioprocess = null;
+        }
+        if (sourceNode) sourceNode.disconnect();
+        if (mediaStream) mediaStream.getTracks().forEach(track => track.stop());
+
+        processorNode = null;
+        sourceNode = null;
+        mediaStream = null;
+    }
+
+    function handleServerMessage(message) {
+        switch (message.type) {
+            case "ready":
+                setStatus("ouvindo");
+                micBtn.disabled = false;
+                // A conversa remota abriu; a partir daqui a fala do usuário pode ser enviada.
+                console.info("ElevenLabs conversation ready", {conversationId: message.conversationId || null});
+                startMicrophone();
+                break;
+            case "audio":
+                lastNativeAudioAt = Date.now();
+                console.debug("ElevenLabs audio received", {base64Length: message.audio ? message.audio.length : 0});
+                // Áudio PCM 16 kHz retornado pela ElevenLabs para tocar no navegador.
+                playPcm16(message.audio);
+                break;
+            case "user_transcript":
+                // Transcrição da fala do usuário feita pela ElevenLabs.
+                if (message.text) addEvent("user", "você", message.text);
+                break;
+            case "agent_response":
+                // Texto da resposta do agente; o áudio nativo chega no evento audio.
+                if (message.text) {
+                    addEvent("agent", "agente", message.text);
+                    speakAgentFallback(message.text);
+                }
+                break;
+            case "client_tool_call":
+                console.debug("Client tool call", message);
+                break;
+            case "client_tool_result":
+                console.debug("Client tool result", message);
+                break;
+            case "interruption":
+                console.debug("ElevenLabs interruption event");
+                break;
+            case "error":
+                lastError = message.message || "Erro desconhecido.";
+                setStatus("erro");
+                console.error(message.message || "Erro desconhecido.");
+                break;
+            case "unknown":
+                console.debug("Unknown server event", message);
+                break;
+            default:
+                console.debug("Server event", message);
+        }
+    }
+
+    function playPcm16(base64) {
+        if (!base64) return;
+        audioContext = audioContext || new AudioContext({sampleRate: TARGET_SAMPLE_RATE});
+        audioContext.resume().catch(error => console.warn("AudioContext resume failed", error));
+
+        const bytes = base64ToUint8Array(base64);
+        const pcm = new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 2));
+        const audioBuffer = audioContext.createBuffer(1, pcm.length, TARGET_SAMPLE_RATE);
+        const channel = audioBuffer.getChannelData(0);
+
+        for (let i = 0; i < pcm.length; i++) {
+            channel[i] = Math.max(-1, Math.min(1, pcm[i] / 32768));
+        }
+
+        const source = audioContext.createBufferSource();
+        source.buffer = audioBuffer;
+        source.connect(audioContext.destination);
+
+        nextPlaybackTime = Math.max(audioContext.currentTime, nextPlaybackTime);
+        source.start(nextPlaybackTime);
+        nextPlaybackTime += audioBuffer.duration;
+    }
+
+    function speakAgentFallback(text) {
+        if (!("speechSynthesis" in window)) {
+            console.warn("speechSynthesis is not available in this browser");
+            return;
+        }
+
+        const cleanedText = cleanSpeechText(text);
+        if (!cleanedText) return;
+
+        setTimeout(() => {
+            if (Date.now() - lastNativeAudioAt < 1200) {
+                console.debug("Skipping speechSynthesis fallback because native audio arrived");
+                return;
+            }
+
+            window.speechSynthesis.cancel();
+            const utterance = new SpeechSynthesisUtterance(cleanedText);
+            utterance.lang = "pt-BR";
+            utterance.rate = 0.92;
+            utterance.pitch = 1.08;
+            utterance.volume = 1;
+
+            const voice = window.speechSynthesis.getVoices()
+                .find(candidate => candidate.lang && candidate.lang.toLowerCase().startsWith("pt"));
+            if (voice) utterance.voice = voice;
+
+            utterance.onstart = () => console.debug("speechSynthesis fallback started", {textLength: cleanedText.length});
+            utterance.onerror = event => console.warn("speechSynthesis fallback failed", event);
+            window.speechSynthesis.speak(utterance);
+        }, 350);
+    }
+
+    function cleanSpeechText(text) {
+        return String(text)
+            .replace(/\[[^\]]+]/g, "")
+            .replace(/\s+/g, " ")
+            .trim();
+    }
+
+    function sendJson(payload) {
+        if (!isSocketOpen()) return false;
+        socket.send(JSON.stringify(payload));
+        return true;
+    }
+
+    function isSocketOpen() {
+        return socket && socket.readyState === WebSocket.OPEN;
+    }
+
+    function setStatus(value) {
+        statusEl.textContent = value;
+    }
+
+    function addEvent(kind, label, text) {
+        const item = document.createElement("div");
+        item.className = `event ${kind}`;
+        item.innerHTML = `<small>${escapeHtml(label)}</small>${escapeHtml(text)}`;
+        eventsEl.appendChild(item);
+        eventsEl.scrollTop = eventsEl.scrollHeight;
+        eventCount += 1;
+        eventCountEl.textContent = `${eventCount} ${eventCount === 1 ? "evento" : "eventos"}`;
+    }
+
+    function clearEvents() {
+        eventsEl.innerHTML = "";
+        eventCount = 0;
+        eventCountEl.textContent = "0 eventos";
+    }
+
+    function formatToolResult(message) {
+        try {
+            const result = JSON.parse(message.result);
+            if (result.main_character_name) {
+                return `Personagem principal definido: ${result.main_character_name}`;
+            }
+            return result.response_text || message.result;
+        } catch {
+            return message.result || `${message.toolName} respondida`;
+        }
+    }
+
+    function downsample(input, inputRate, outputRate) {
+        if (inputRate === outputRate) return input;
+
+        const ratio = inputRate / outputRate;
+        const length = Math.round(input.length / ratio);
+        const result = new Float32Array(length);
+
+        for (let i = 0; i < length; i++) {
+            const start = Math.floor(i * ratio);
+            const end = Math.min(input.length, Math.floor((i + 1) * ratio));
+            let sum = 0;
+            for (let j = start; j < end; j++) sum += input[j];
+            result[i] = sum / Math.max(1, end - start);
+        }
+
+        return result;
+    }
+
+    function floatToPcm16(input) {
+        const output = new Int16Array(input.length);
+        for (let i = 0; i < input.length; i++) {
+            const sample = Math.max(-1, Math.min(1, input[i]));
+            output[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+        }
+        return output;
+    }
+
+    function rms(samples) {
+        let sum = 0;
+        for (const sample of samples) sum += sample * sample;
+        return Math.sqrt(sum / samples.length);
+    }
+
+    function arrayBufferToBase64(buffer) {
+        const bytes = new Uint8Array(buffer);
+        let binary = "";
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+            binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        }
+        return btoa(binary);
+    }
+
+    function base64ToUint8Array(base64) {
+        const binary = atob(base64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        return bytes;
+    }
+
+    function escapeHtml(value) {
+        return String(value)
+            .replaceAll("&", "&amp;")
+            .replaceAll("<", "&lt;")
+            .replaceAll(">", "&gt;")
+            .replaceAll("\"", "&quot;")
+            .replaceAll("'", "&#039;");
+    }
+</script>
+</body>
+</html>
