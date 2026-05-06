@@ -12,7 +12,7 @@ import reactor.netty.http.client.WebsocketClientSpec;
 import santannaf.demo.testvoicereactive.voice.config.ElevenLabsProperties;
 import santannaf.demo.testvoicereactive.voice.entities.BrowserVoiceMessage;
 import santannaf.demo.testvoicereactive.voice.entities.ElevenLabsEvent;
-import santannaf.demo.testvoicereactive.voice.usecases.StoryToolProcessor;
+import santannaf.demo.testvoicereactive.voice.usecases.ToolCallDispatcher;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -22,6 +22,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 @Service
 public class ElevenLabsReactiveClient {
@@ -33,16 +34,16 @@ public class ElevenLabsReactiveClient {
     private final WebClient webClient;
     private final HttpClient httpClient;
     private final ElevenLabsProperties properties;
-    private final StoryToolProcessor storyToolProcessor;
+    private final ToolCallDispatcher toolCallDispatcher;
 
-    public ElevenLabsReactiveClient(WebClient elevenLabsWebClient,
+    public ElevenLabsReactiveClient(@org.springframework.beans.factory.annotation.Qualifier("elevenLabsWebClient") WebClient elevenLabsWebClient,
                                     HttpClient elevenLabsHttpClient,
                                     ElevenLabsProperties properties,
-                                    StoryToolProcessor storyToolProcessor) {
+                                    ToolCallDispatcher toolCallDispatcher) {
         this.webClient = elevenLabsWebClient;
         this.httpClient = elevenLabsHttpClient;
         this.properties = properties;
-        this.storyToolProcessor = storyToolProcessor;
+        this.toolCallDispatcher = toolCallDispatcher;
     }
 
     public Flux<ElevenLabsEvent> openConversation(BrowserVoiceMessage.Start start,
@@ -80,6 +81,7 @@ public class ElevenLabsReactiveClient {
         var inboundCount = new AtomicInteger();
         var audioOutboundCount = new AtomicInteger();
         var audioInboundCount = new AtomicInteger();
+        var timings = SessionTimings.empty();
 
         // Primeira mensagem exigida pela ElevenLabs para iniciar a conversa.
         Flux<String> initiation = Mono.fromCallable(() -> buildInitiationJson(start)).flux();
@@ -90,8 +92,13 @@ public class ElevenLabsReactiveClient {
                 .handle((message, sink) -> {
                     if (message instanceof BrowserVoiceMessage.Audio(String base64Audio) && !base64Audio.isBlank()) {
                         var index = audioOutboundCount.incrementAndGet();
-                        if (index <= 5 || index % 50 == 0) {
-                            log.info("ELEVENLABS_AUDIO_FROM_BROWSER audioIndex={} base64Length={}",
+                        var now = Instant.now();
+                        if (timings.firstUserAudioAt().compareAndSet(null, now)) {
+                            log.info("ELEVENLABS_FIRST_USER_AUDIO base64Length={}", base64Audio.length());
+                        }
+                        timings.lastUserAudioAt().set(now);
+                        if (index <= 5 || index % 100 == 0) {
+                            log.debug("ELEVENLABS_AUDIO_FROM_BROWSER audioIndex={} base64Length={}",
                                     index, base64Audio.length());
                         }
                         sink.next(buildAudioJson(base64Audio));
@@ -100,28 +107,30 @@ public class ElevenLabsReactiveClient {
 
         // Junta inicio da conversa, audio do usuário, pongs e resultados de tools no canal de saída.
         Flux<String> outboundPayloads = Flux.merge(initiation, browserAudio, pongSink.asFlux(), toolResultSink.asFlux())
-                .doOnSubscribe(_ -> log.info("ELEVENLABS_PIPELINE_OUTBOUND action=start_sending_payloads"))
                 .doOnSubscribe(_ -> log.info("ELEVENLABS_OUTBOUND_SUBSCRIBED uri={}", maskUri(uri)))
-                .doOnNext(payload -> log.debug("ELEVENLABS_SEND index={} type={} payloadLength={} preview={}",
-                        outboundCount.incrementAndGet(), payloadType(payload), payload.length(), previewPayload(payload)))
-                .doOnNext(payload -> log.info("ELEVENLABS_PIPELINE_OUTBOUND action=send_payload type={} payloadLength={}",
-                        payloadType(payload), payload.length()))
+                .doOnNext(payload -> {
+                    var idx = outboundCount.incrementAndGet();
+                    var type = payloadType(payload);
+                    if ("user_audio_chunk".equals(type) || "pong".equals(type)) {
+                        log.debug("ELEVENLABS_OUTBOUND_SEND index={} type={} payloadLength={}",
+                                idx, type, payload.length());
+                    } else {
+                        log.info("ELEVENLABS_OUTBOUND_SEND index={} type={} payloadLength={}",
+                                idx, type, payload.length());
+                    }
+                })
                 .doOnComplete(() -> log.info("ELEVENLABS_OUTBOUND_COMPLETE sentCount={} audioSentCount={}",
                         outboundCount.get(), audioOutboundCount.get()))
-                .doOnComplete(() -> log.info("ELEVENLABS_PIPELINE_OUTBOUND action=send_complete"))
                 .doOnCancel(() -> log.warn("ELEVENLABS_OUTBOUND_CANCELLED sentCount={} audioSentCount={}",
                         outboundCount.get(), audioOutboundCount.get()))
-                .doOnCancel(() -> log.warn("ELEVENLABS_PIPELINE_OUTBOUND action=send_cancelled"))
                 .doOnError(error -> log.error("ELEVENLABS_OUTBOUND_ERROR message={}", error.getMessage(), error))
-                .doOnError(error -> log.error("ELEVENLABS_PIPELINE_OUTBOUND action=send_error message={}",
-                        error.getMessage(), error))
                 .doFinally(_ -> {
                     pongSink.tryEmitComplete();
                     toolResultSink.tryEmitComplete();
                 });
 
         log.info("ELEVENLABS_WS_OPENING uri={}", maskUri(uri));
-        log.info("ELEVENLABS_PIPELINE_BUILD action=create_websocket_spec maxFrameBytes={}", MAX_WEBSOCKET_FRAME_BYTES);
+        log.debug("ELEVENLABS_PIPELINE_BUILD action=create_websocket_spec maxFrameBytes={}", MAX_WEBSOCKET_FRAME_BYTES);
 
         // Abre o WebSocket da ElevenLabs e transforma eventos remotos em objetos da aplicação.
         return httpClient.websocket(WebsocketClientSpec.builder()
@@ -130,19 +139,15 @@ public class ElevenLabsReactiveClient {
                         .build())
                 .uri(uri)
                 .handle((inbound, outbound) -> {
-                    log.info("ELEVENLABS_PIPELINE_HANDLE action=wire_inbound_outbound uri={}", maskUri(uri));
+                    log.debug("ELEVENLABS_PIPELINE_HANDLE action=wire_inbound_outbound uri={}", maskUri(uri));
                     Mono<Void> send = outbound.sendString(outboundPayloads).then();
                     Flux<ElevenLabsEvent> receive = inbound.receive()
                             .asString()
-                            .doOnSubscribe(_ -> log.info("ELEVENLABS_INBOUND_SUBSCRIBED uri={}", maskUri(uri)))
+                            .doOnSubscribe(_ -> log.debug("ELEVENLABS_INBOUND_SUBSCRIBED uri={}", maskUri(uri)))
                             .doOnNext(this::logInboundPayload)
                             .doOnNext(raw -> logRawInbound(raw, inboundCount))
                             .map(raw -> parseProviderEvent(raw, inboundCount))
-                            .flatMap(event -> {
-                                log.info("ELEVENLABS_PIPELINE_EVENT action=handle_provider_event eventType={}",
-                                        event.getClass().getSimpleName());
-                                return handleProviderEvent(event, pongSink, toolResultSink);
-                            })
+                            .flatMap(event -> handleProviderEvent(event, pongSink, toolResultSink, timings))
                             .doOnNext(event -> logEvent(event, audioInboundCount))
                             .doOnComplete(() -> log.info("ELEVENLABS_INBOUND_COMPLETE inboundCount={} audioInboundCount={}",
                                     inboundCount.get(), audioInboundCount.get()))
@@ -234,7 +239,7 @@ public class ElevenLabsReactiveClient {
         return node.toString();
     }
 
-    private String buildClientToolResultJson(StoryToolProcessor.ToolExecution execution) {
+    private String buildClientToolResultJson(ToolCallDispatcher.Execution execution) {
         ObjectNode node = MAPPER.createObjectNode();
         node.put("type", "client_tool_result");
         node.put("tool_call_id", execution.toolCallId());
@@ -252,7 +257,8 @@ public class ElevenLabsReactiveClient {
 
     private Flux<ElevenLabsEvent> handleProviderEvent(ElevenLabsEvent event,
                                                       Sinks.Many<String> pongSink,
-                                                      Sinks.Many<String> toolResultSink) {
+                                                      Sinks.Many<String> toolResultSink,
+                                                      SessionTimings timings) {
         if (event instanceof ElevenLabsEvent.Ping(int eventId)) {
             log.debug("ELEVENLABS_PING_RECEIVED eventId={} action=send_pong", eventId);
             // A ElevenLabs envia ping pela propria conversa; respondemos com pong no mesmo socket.
@@ -260,52 +266,148 @@ public class ElevenLabsReactiveClient {
             return Flux.just(event);
         }
 
+        if (event instanceof ElevenLabsEvent.UserTranscript(String text)) {
+            var now = Instant.now();
+            var firstAudio = timings.firstUserAudioAt().get();
+            log.info("ELEVENLABS_EVENT_USER_TRANSCRIPT text={}", text);
+            if (firstAudio != null) {
+                log.info("LATENCY_FIRST_AUDIO_TO_TRANSCRIPT_MS ms={}",
+                        Duration.between(firstAudio, now).toMillis());
+            }
+            // Boundary do turn: reseta firstUserAudio/lastUserAudio/toolCall/toolResult/agentResponse e marca novo userTranscript.
+            timings.firstUserAudioAt().set(null);
+            timings.lastUserAudioAt().set(null);
+            timings.toolCallAt().set(null);
+            timings.toolResultAt().set(null);
+            timings.agentResponseAt().set(null);
+            timings.userTranscriptAt().set(now);
+            return Flux.just(event);
+        }
+
         if (event instanceof ElevenLabsEvent.ClientToolCall(
                 String toolCallId, String toolName, String parametersJson, String rawJson
         )) {
-            // TOOL CALLING: a ElevenLabs pediu para este backend executar uma client tool local.
-            log.info("ELEVENLABS_TOOL_CALL_RAW_PAYLOAD payload={}", previewPayload(rawJson));
+            var receivedAt = Instant.now();
+            timings.toolCallAt().set(receivedAt);
+            log.debug("ELEVENLABS_TOOL_CALL_RAW_PAYLOAD payload={}", previewPayload(rawJson));
             log.info("ELEVENLABS_TOOL_CALL_RECEIVED toolName={} toolCallId={} parameters={}",
                     toolName, toolCallId, parametersJson);
-            var execution = storyToolProcessor.handle(
-                    toolCallId,
-                    toolName,
-                    parametersJson
-            );
-            var resultPayload = buildClientToolResultJson(execution);
-            log.info("ELEVENLABS_TOOL_RESULT_ENQUEUE toolName={} toolCallId={} error={} result={}",
-                    execution.toolName(), execution.toolCallId(), execution.error(), execution.resultJson());
-            log.info("ELEVENLABS_TOOL_RESULT_PAYLOAD payload={}", previewPayload(resultPayload));
-            toolResultSink.tryEmitNext(resultPayload);
-            return Flux.just(event, new ElevenLabsEvent.ClientToolResult(
-                    execution.toolCallId(),
-                    execution.toolName(),
-                    execution.resultJson(),
-                    execution.error()
-            ));
+            var firstAudio = timings.firstUserAudioAt().get();
+            if (firstAudio != null) {
+                log.info("LATENCY_AUDIO_TO_TOOL_CALL_MS toolName={} ms={}",
+                        toolName, Duration.between(firstAudio, receivedAt).toMillis());
+            }
+            var lastAudio = timings.lastUserAudioAt().get();
+            if (lastAudio != null) {
+                log.info("LATENCY_VAD_TO_TOOL_CALL_MS toolName={} ms={}",
+                        toolName, Duration.between(lastAudio, receivedAt).toMillis());
+            }
+            return toolCallDispatcher.dispatch(toolCallId, toolName, parametersJson)
+                    .flatMapMany(execution -> {
+                        var resolvedAt = Instant.now();
+                        timings.toolResultAt().set(resolvedAt);
+                        log.info("LATENCY_TOOL_DISPATCH_MS toolName={} ms={}",
+                                execution.toolName(), Duration.between(receivedAt, resolvedAt).toMillis());
+                        var resultPayload = buildClientToolResultJson(execution);
+                        log.info("ELEVENLABS_TOOL_RESULT_ENQUEUE toolName={} toolCallId={} error={}",
+                                execution.toolName(), execution.toolCallId(), execution.error());
+                        log.debug("ELEVENLABS_TOOL_RESULT_PAYLOAD payload={}", previewPayload(resultPayload));
+                        toolResultSink.tryEmitNext(resultPayload);
+                        return Flux.just(event, new ElevenLabsEvent.ClientToolResult(
+                                execution.toolCallId(),
+                                execution.toolName(),
+                                execution.resultJson(),
+                                execution.error()
+                        ));
+                    });
+        }
+
+        if (event instanceof ElevenLabsEvent.AgentResponse(String text)) {
+            var now = Instant.now();
+            timings.agentResponseAt().set(now);
+            log.info("ELEVENLABS_EVENT_AGENT_RESPONSE text={}", text);
+            var toolTs = timings.toolResultAt().get();
+            if (toolTs != null) {
+                log.info("LATENCY_TOOL_TO_AGENT_RESPONSE_MS ms={}",
+                        Duration.between(toolTs, now).toMillis());
+            }
+            var userTs = timings.userTranscriptAt().get();
+            if (userTs != null) {
+                log.info("LATENCY_USER_TO_AGENT_RESPONSE_MS ms={}",
+                        Duration.between(userTs, now).toMillis());
+            }
+            return Flux.just(event);
         }
 
         return Flux.just(event);
+    }
+
+    private record SessionTimings(
+            AtomicReference<Instant> firstUserAudioAt,
+            AtomicReference<Instant> lastUserAudioAt,
+            AtomicReference<Instant> userTranscriptAt,
+            AtomicReference<Instant> toolCallAt,
+            AtomicReference<Instant> toolResultAt,
+            AtomicReference<Instant> agentResponseAt) {
+
+        static SessionTimings empty() {
+            return new SessionTimings(
+                    new AtomicReference<>(),
+                    new AtomicReference<>(),
+                    new AtomicReference<>(),
+                    new AtomicReference<>(),
+                    new AtomicReference<>(),
+                    new AtomicReference<>());
+        }
     }
 
     private void logInboundPayload(String raw) {
         if (raw.contains("\"type\":\"audio\"") || raw.contains("\"audio_event\"")) {
             return;
         }
+        if (raw.contains("\"type\":\"ping\"")) {
+            return;
+        }
+        if (raw.contains("\"type\":\"conversation_initiation_metadata\"")) {
+            logConversationInitiationMetadata(raw);
+            return;
+        }
         log.info("ELEVENLABS_INBOUND_RAW_PAYLOAD payload={}", previewPayload(raw));
+    }
+
+    private void logConversationInitiationMetadata(String raw) {
+        log.info("ELEVENLABS_INIT_METADATA_FULL_PAYLOAD payload={}", raw);
+        try {
+            JsonNode root = MAPPER.readTree(raw);
+            JsonNode metadata = root.path("conversation_initiation_metadata_event");
+            JsonNode agent = metadata.path("agent");
+            JsonNode tools = agent.path("tools");
+            if (tools.isMissingNode() || tools.isNull()) {
+                tools = metadata.path("tools");
+            }
+            if (tools.isArray()) {
+                log.info("ELEVENLABS_INIT_METADATA_TOOLS_COUNT count={}", tools.size());
+                tools.forEach(tool -> log.info("ELEVENLABS_INIT_METADATA_TOOL name={} type={} description={}",
+                        tool.path("name").asString(""),
+                        tool.path("type").asString(""),
+                        tool.path("description").asString("")));
+            } else {
+                log.warn("ELEVENLABS_INIT_METADATA_TOOLS_ABSENT note=tools_field_not_found_in_metadata");
+            }
+        } catch (Exception error) {
+            log.warn("ELEVENLABS_INIT_METADATA_PARSE_ERROR message={}", error.getMessage());
+        }
     }
 
     private void logRawInbound(String raw, AtomicInteger inboundCount) {
         var index = inboundCount.incrementAndGet();
-        log.info("ELEVENLABS_PIPELINE_INBOUND action=receive_raw index={} rawLength={} payloadType={}",
+        log.debug("ELEVENLABS_PIPELINE_INBOUND action=receive_raw index={} rawLength={} payloadType={}",
                 index, raw.length(), payloadType(raw));
-        log.debug("ELEVENLABS_RECEIVE_RAW index={} rawLength={} preview={}",
-                index, raw.length(), previewPayload(raw));
     }
 
     private ElevenLabsEvent parseProviderEvent(String raw, AtomicInteger inboundCount) {
         var event = ElevenLabsEvent.fromJson(raw);
-        log.info("ELEVENLABS_PIPELINE_INBOUND action=parse_raw index={} eventType={}",
+        log.debug("ELEVENLABS_PIPELINE_INBOUND action=parse_raw index={} eventType={}",
                 inboundCount.get(), event.getClass().getSimpleName());
         return event;
     }
@@ -319,18 +421,16 @@ public class ElevenLabsReactiveClient {
                 }
             }
             case ElevenLabsEvent.Ping ping -> log.debug("ELEVENLABS_EVENT_PING eventId={}", ping.eventId());
-            case ElevenLabsEvent.AgentResponse response -> log.info("ELEVENLABS_EVENT_AGENT_RESPONSE text={}", response.text());
-            case ElevenLabsEvent.UserTranscript transcript -> log.info("ELEVENLABS_EVENT_USER_TRANSCRIPT text={}", transcript.text());
-            case ElevenLabsEvent.ClientToolCall toolCall ->
-                    log.info("ELEVENLABS_EVENT_CLIENT_TOOL_CALL toolName={} toolCallId={} rawPayload={}",
-                            toolCall.toolName(), toolCall.toolCallId(), previewPayload(toolCall.rawJson()));
+            case ElevenLabsEvent.AgentResponse ignored -> { /* logged in handleProviderEvent */ }
+            case ElevenLabsEvent.UserTranscript ignored -> { /* logged in handleProviderEvent */ }
+            case ElevenLabsEvent.ClientToolCall ignored -> { /* logged in handleProviderEvent */ }
             case ElevenLabsEvent.ClientToolResult result ->
                     log.info("ELEVENLABS_EVENT_CLIENT_TOOL_RESULT_SENT toolName={} toolCallId={} error={}",
                             result.toolName(), result.toolCallId(), result.error());
             case ElevenLabsEvent.ConversationInitiationMetadata metadata ->
                     log.info("ELEVENLABS_EVENT_CONVERSATION_READY conversationId={}", metadata.conversationId());
             case ElevenLabsEvent.ErrorEvent error -> log.warn("ELEVENLABS_EVENT_ERROR message={}", error.message());
-            default -> log.info("ELEVENLABS_EVENT_OTHER type={}", event.getClass().getSimpleName());
+            default -> log.debug("ELEVENLABS_EVENT_OTHER type={}", event.getClass().getSimpleName());
         }
     }
 

@@ -3,343 +3,662 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Story Voice Lab</title>
+    <title>Seubanco Voice</title>
     <style>
         :root {
-            --ink: #241b16;
-            --paper: #fff8e8;
-            --leaf: #2f6f4e;
-            --sky: #81c7d4;
-            --berry: #b8325f;
-            --sun: #f5b84b;
-            --line: #e2cfa9;
-            --muted: #75675d;
-            --shadow: 0 18px 40px rgba(36, 27, 22, .16);
+            --bg: #ffffff;
+            --bg-soft: #f7f7f8;
+            --bg-side: #f9f9f9;
+            --border: #e5e5e5;
+            --border-soft: #ececec;
+            --text: #0d0d0d;
+            --text-muted: #6e6e80;
+            --text-subtle: #8e8ea0;
+            --primary: #10a37f;
+            --primary-hover: #0d8c6d;
+            --danger: #ef4146;
+            --warn: #f59e0b;
+            --user-bubble: #f4f4f4;
+            --shadow-sm: 0 1px 2px rgba(0, 0, 0, .04);
+            --shadow-md: 0 4px 12px rgba(0, 0, 0, .06);
         }
 
-        * {
-            box-sizing: border-box;
-        }
+        * { box-sizing: border-box; }
 
-        body {
+        html, body {
             margin: 0;
-            min-height: 100vh;
-            color: var(--ink);
-            background:
-                    radial-gradient(circle at 12% 20%, rgba(245, 184, 75, .35), transparent 24rem),
-                    radial-gradient(circle at 84% 14%, rgba(129, 199, 212, .42), transparent 22rem),
-                    linear-gradient(135deg, #fff8e8 0%, #f7efd7 48%, #eaf4df 100%);
-            font-family: Georgia, "Times New Roman", serif;
+            padding: 0;
+            height: 100%;
+            background: var(--bg);
+            color: var(--text);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", Roboto, "Helvetica Neue", Arial, sans-serif;
+            font-size: 15px;
+            line-height: 1.5;
+            -webkit-font-smoothing: antialiased;
+            -moz-osx-font-smoothing: grayscale;
         }
 
-        button,
-        input {
+        button, input, textarea {
             font: inherit;
+            color: inherit;
         }
 
-        .shell {
-            width: min(1120px, calc(100vw - 32px));
-            margin: 0 auto;
-            padding: 32px 0;
+        .app {
+            display: grid;
+            grid-template-columns: 280px 1fr;
+            height: 100vh;
+            min-height: 0;
+        }
+
+        /* Sidebar */
+        .sidebar {
+            background: var(--bg-side);
+            border-right: 1px solid var(--border);
+            display: flex;
+            flex-direction: column;
+            min-height: 0;
+            overflow-y: auto;
+        }
+
+        .sidebar-header {
+            padding: 18px 16px;
+            border-bottom: 1px solid var(--border-soft);
+        }
+
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-weight: 600;
+            font-size: 15px;
+        }
+
+        .brand-dot {
+            width: 28px;
+            height: 28px;
+            border-radius: 8px;
+            background: var(--text);
+            color: #fff;
+            display: grid;
+            place-items: center;
+            font-size: 13px;
+            font-weight: 700;
+        }
+
+        .brand-sub {
+            font-size: 12px;
+            color: var(--text-muted);
+            margin-top: 2px;
+            font-weight: 400;
+        }
+
+        .sidebar-section {
+            padding: 14px 16px;
+            border-bottom: 1px solid var(--border-soft);
+        }
+
+        .sidebar-section:last-child {
+            border-bottom: 0;
+        }
+
+        .sidebar-spacer { flex: 1; }
+
+        .sidebar-label {
+            font-size: 11px;
+            text-transform: uppercase;
+            letter-spacing: .06em;
+            color: var(--text-subtle);
+            font-weight: 600;
+            margin-bottom: 10px;
+        }
+
+        .status-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 10px;
+            background: #fff;
+            border: 1px solid var(--border);
+            border-radius: 999px;
+            font-size: 13px;
+            color: var(--text-muted);
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--text-subtle);
+        }
+
+        .status-dot.live { background: var(--primary); box-shadow: 0 0 0 4px rgba(16, 163, 127, .12); }
+        .status-dot.warn { background: var(--warn); }
+        .status-dot.error { background: var(--danger); }
+
+        .btn-row {
+            display: grid;
+            gap: 8px;
+        }
+
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            height: 38px;
+            padding: 0 14px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            background: #fff;
+            color: var(--text);
+            font-size: 14px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: background .12s ease, border-color .12s ease;
+        }
+
+        .btn:hover:not(:disabled) {
+            background: var(--bg-soft);
+        }
+
+        .btn:disabled {
+            opacity: .45;
+            cursor: not-allowed;
+        }
+
+        .btn.primary {
+            background: var(--text);
+            color: #fff;
+            border-color: var(--text);
+        }
+
+        .btn.primary:hover:not(:disabled) {
+            background: #303030;
+        }
+
+        .btn.recording {
+            background: var(--danger);
+            color: #fff;
+            border-color: var(--danger);
+        }
+
+        .btn.recording:hover:not(:disabled) {
+            background: #d63a3f;
+        }
+
+        .btn .icon {
+            width: 16px;
+            height: 16px;
+            flex-shrink: 0;
+        }
+
+        .meter {
+            height: 6px;
+            background: var(--border-soft);
+            border-radius: 999px;
+            overflow: hidden;
+            margin-top: 10px;
+        }
+
+        .meter span {
+            display: block;
+            height: 100%;
+            width: 0;
+            background: var(--primary);
+            transition: width .08s linear;
+        }
+
+        .upload-drop {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            min-height: 110px;
+            border: 1.5px dashed #c8c8d0;
+            border-radius: 10px;
+            padding: 16px 12px;
+            text-align: center;
+            background: #fff;
+            font-size: 13px;
+            color: var(--text-muted);
+            cursor: pointer;
+            transition: border-color .12s ease, background .12s ease, color .12s ease;
+        }
+
+        .upload-drop:hover, .upload-drop.dragover {
+            border-color: var(--primary);
+            background: rgba(16, 163, 127, .05);
+            color: var(--text);
+        }
+
+        .upload-drop .upload-icon {
+            width: 32px;
+            height: 32px;
+            border-radius: 8px;
+            background: var(--bg-soft);
+            display: grid;
+            place-items: center;
+            color: var(--text-muted);
+            transition: background .12s ease, color .12s ease;
+        }
+
+        .upload-drop:hover .upload-icon, .upload-drop.dragover .upload-icon {
+            background: rgba(16, 163, 127, .12);
+            color: var(--primary);
+        }
+
+        .upload-drop .upload-title {
+            font-weight: 600;
+            color: var(--text);
+            font-size: 13px;
+        }
+
+        .upload-drop .upload-hint {
+            font-size: 11px;
+            color: var(--text-subtle);
+        }
+
+        .upload-info {
+            margin-top: 10px;
+            font-size: 12px;
+            color: var(--text-muted);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 8px 10px;
+            background: #fff;
+            border: 1px solid var(--border-soft);
+            border-radius: 8px;
+        }
+
+        .upload-info-label {
+            color: var(--text-subtle);
+            font-size: 11px;
+            text-transform: uppercase;
+            letter-spacing: .04em;
+            font-weight: 600;
+        }
+
+        .upload-info-value {
+            color: var(--text);
+            font-weight: 600;
+            font-size: 13px;
+        }
+
+        .upload-input { display: none; }
+
+        /* Main */
+        .main {
+            display: flex;
+            flex-direction: column;
+            min-height: 0;
+            background: var(--bg);
         }
 
         .topbar {
             display: flex;
             align-items: center;
             justify-content: space-between;
-            gap: 16px;
-            padding-bottom: 22px;
+            padding: 14px 24px;
+            border-bottom: 1px solid var(--border-soft);
+            min-height: 56px;
         }
 
-        .brand {
+        .topbar-title {
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--text);
+        }
+
+        .topbar-meta {
+            font-size: 13px;
+            color: var(--text-muted);
+        }
+
+        .thread {
+            flex: 1;
+            overflow-y: auto;
+            min-height: 0;
+        }
+
+        .thread-inner {
+            max-width: 760px;
+            margin: 0 auto;
+            padding: 32px 24px 120px;
             display: flex;
             flex-direction: column;
-            gap: 4px;
-        }
-
-        .brand strong {
-            font-size: clamp(2rem, 5vw, 4.6rem);
-            line-height: .9;
-            letter-spacing: 0;
-        }
-
-        .brand span {
-            color: var(--muted);
-            font-size: 1rem;
-        }
-
-        .status {
-            min-width: 154px;
-            border: 2px solid var(--line);
-            border-radius: 999px;
-            padding: 10px 16px;
-            background: rgba(255, 248, 232, .76);
-            text-align: center;
-            font-weight: 700;
-        }
-
-        .stage {
-            display: grid;
-            grid-template-columns: minmax(0, 420px) minmax(0, 1fr);
             gap: 22px;
-            align-items: start;
         }
 
-        .panel {
-            border: 2px solid var(--line);
-            border-radius: 8px;
-            background: rgba(255, 252, 242, .78);
-            box-shadow: var(--shadow);
+        .empty {
+            text-align: center;
+            color: var(--text-subtle);
+            padding: 80px 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 12px;
         }
 
-        .controls {
-            padding: 22px;
+        .empty-icon {
+            width: 48px;
+            height: 48px;
+            border-radius: 12px;
+            background: var(--bg-soft);
             display: grid;
-            gap: 18px;
-            align-self: start;
+            place-items: center;
+            color: var(--text-muted);
         }
 
-        label {
+        .empty-title {
+            font-size: 18px;
+            font-weight: 600;
+            color: var(--text);
+        }
+
+        .empty-sub {
+            font-size: 14px;
+            max-width: 380px;
+        }
+
+        .msg {
+            display: flex;
+            gap: 14px;
+            align-items: flex-start;
+        }
+
+        .msg-avatar {
+            width: 30px;
+            height: 30px;
+            border-radius: 6px;
             display: grid;
-            gap: 8px;
+            place-items: center;
+            flex-shrink: 0;
+            font-size: 12px;
             font-weight: 700;
         }
 
-        input {
-            width: 100%;
-            border: 2px solid var(--line);
-            border-radius: 8px;
-            padding: 13px 14px;
-            color: var(--ink);
-            background: #fffdf7;
-            outline: none;
+        .msg.user .msg-avatar {
+            background: var(--user-bubble);
+            color: var(--text);
         }
 
-        input:focus {
-            border-color: var(--leaf);
-            box-shadow: 0 0 0 4px rgba(47, 111, 78, .14);
-        }
-
-        .buttons {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 10px;
-            align-items: stretch;
-        }
-
-        button {
-            width: 100%;
-            height: 48px;
-            min-height: 48px;
-            max-height: 48px;
-            border: 0;
-            border-radius: 8px;
+        .msg.agent .msg-avatar {
+            background: var(--text);
             color: #fff;
-            background: var(--leaf);
-            cursor: pointer;
-            font-weight: 800;
-            line-height: 1;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            transition: transform .18s ease, filter .18s ease;
         }
 
-        button:hover:not(:disabled) {
-            transform: translateY(-1px);
-            filter: brightness(1.04);
+        .msg-body {
+            flex: 1;
+            min-width: 0;
         }
 
-        button:disabled {
-            cursor: not-allowed;
-            opacity: .48;
+        .msg-role {
+            font-size: 13px;
+            font-weight: 600;
+            margin-bottom: 4px;
+            color: var(--text);
         }
 
-        button.secondary {
-            color: var(--ink);
-            background: var(--sun);
+        .msg-content {
+            font-size: 15px;
+            line-height: 1.65;
+            color: var(--text);
+            white-space: pre-wrap;
+            word-wrap: break-word;
         }
 
-        button.danger {
-            background: var(--berry);
+        .msg.system, .msg.tool, .msg.error {
+            justify-content: center;
         }
 
-        .meter {
-            height: 14px;
-            overflow: hidden;
-            border: 2px solid var(--line);
+        .msg.system .msg-body, .msg.tool .msg-body, .msg.error .msg-body {
+            flex: 0 1 auto;
+            text-align: center;
+            font-size: 13px;
+            padding: 8px 14px;
             border-radius: 999px;
-            background: #fffdf7;
+            background: var(--bg-soft);
+            color: var(--text-muted);
         }
 
-        .meter span {
+        .msg.tool .msg-body {
+            background: rgba(245, 158, 11, .08);
+            color: #92651b;
+        }
+
+        .msg.error .msg-body {
+            background: rgba(239, 65, 70, .08);
+            color: var(--danger);
+        }
+
+        .msg.system .msg-avatar, .msg.tool .msg-avatar, .msg.error .msg-avatar {
+            display: none;
+        }
+
+        /* Bottom bar */
+        .composer {
+            position: sticky;
+            bottom: 0;
+            background: linear-gradient(to top, var(--bg) 75%, rgba(255, 255, 255, 0));
+            padding: 16px 24px 22px;
+        }
+
+        .composer-inner {
+            max-width: 760px;
+            margin: 0 auto;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            background: #fff;
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            padding: 10px 12px;
+            box-shadow: var(--shadow-sm);
+        }
+
+        .composer-state {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            color: var(--text-muted);
+            font-size: 14px;
+            padding-left: 4px;
+            min-height: 30px;
+        }
+
+        .pulse {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--primary);
+            animation: pulse 1.4s ease-in-out infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { transform: scale(1); opacity: .8; }
+            50% { transform: scale(1.4); opacity: 1; }
+        }
+
+        .composer-meter {
+            flex: 1;
+            height: 4px;
+            background: var(--border-soft);
+            border-radius: 999px;
+            overflow: hidden;
+            max-width: 240px;
+        }
+
+        .composer-meter span {
             display: block;
-            width: 0;
             height: 100%;
-            background: linear-gradient(90deg, var(--sky), var(--leaf), var(--sun));
+            width: 0;
+            background: var(--primary);
             transition: width .08s linear;
         }
 
-        .storybook {
-            height: min(680px, calc(100vh - 138px));
-            min-height: 420px;
+        .mic-fab {
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            border: 0;
+            background: var(--text);
+            color: #fff;
+            cursor: pointer;
             display: grid;
-            grid-template-rows: auto 1fr;
-            overflow: hidden;
+            place-items: center;
+            transition: transform .12s ease, background .12s ease;
         }
 
-        .storybook header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 12px;
-            padding: 18px 20px;
-            border-bottom: 2px solid var(--line);
-            background: rgba(255, 248, 232, .88);
+        .mic-fab:hover:not(:disabled) {
+            transform: scale(1.05);
         }
 
-        .storybook h1 {
-            margin: 0;
-            font-size: 1.25rem;
-            letter-spacing: 0;
+        .mic-fab:disabled {
+            opacity: .35;
+            cursor: not-allowed;
         }
 
-        .event-count {
-            color: var(--muted);
-            font-size: .95rem;
+        .mic-fab.recording {
+            background: var(--danger);
         }
 
-        .events {
-            min-height: 0;
-            padding: 18px;
-            overflow: auto;
-            display: flex;
-            flex-direction: column;
-            gap: 10px;
+        .mic-fab svg {
+            width: 18px;
+            height: 18px;
         }
 
-        .event {
-            max-width: 86%;
-            border: 2px solid var(--line);
-            border-radius: 8px;
-            padding: 12px 14px;
-            background: #fffdf7;
-            line-height: 1.42;
-        }
-
-        .event.agent {
-            align-self: flex-start;
-            border-color: rgba(47, 111, 78, .45);
-        }
-
-        .event.user {
-            align-self: flex-end;
-            border-color: rgba(129, 199, 212, .7);
-            background: #f4fbfc;
-        }
-
-        .event.system {
-            align-self: center;
-            max-width: 100%;
-            color: var(--muted);
-            background: rgba(255, 248, 232, .9);
-        }
-
-        .event.tool {
-            align-self: center;
-            max-width: 100%;
-            color: var(--ink);
-            border-color: rgba(245, 184, 75, .85);
-            background: #fff7d8;
-        }
-
-        .event.error {
-            align-self: center;
-            max-width: 100%;
-            color: #7b1433;
-            border-color: rgba(184, 50, 95, .42);
-            background: #fff1f5;
-        }
-
-        .event small {
-            display: block;
-            margin-bottom: 5px;
-            color: var(--muted);
-            font-weight: 800;
-            text-transform: uppercase;
-            font-size: .7rem;
-            letter-spacing: .08em;
-        }
-
-        @media (max-width: 840px) {
-            .topbar,
-            .stage {
-                grid-template-columns: 1fr;
-            }
-
-            .topbar {
-                align-items: flex-start;
-                flex-direction: column;
-            }
-
-            .status {
-                width: 100%;
-            }
-
-            .buttons {
-                grid-template-columns: 1fr;
-            }
-
-            .storybook {
-                height: min(620px, calc(100vh - 280px));
-                min-height: 420px;
-            }
+        @media (max-width: 880px) {
+            .app { grid-template-columns: 1fr; }
+            .sidebar { display: none; }
+            .thread-inner { padding: 24px 16px 120px; }
+            .composer { padding: 12px 16px 18px; }
         }
     </style>
 </head>
 <body>
-<main class="shell">
-    <section class="topbar">
-        <div class="brand">
-            <strong>Story Voice Lab</strong>
+<div class="app">
+    <aside class="sidebar">
+        <div class="sidebar-header">
+            <div class="brand">
+                <div class="brand-dot">SB</div>
+                <div>
+                    Seubanco Voice
+                    <div class="brand-sub">Assistente de investimentos</div>
+                </div>
+            </div>
         </div>
-        <div class="status" id="status">desconectado</div>
-    </section>
 
-    <section class="stage">
-        <aside class="panel controls">
-            <div class="buttons">
-                <button id="connectBtn">Conectar</button>
-                <button id="disconnectBtn" class="danger" disabled>Desconectar</button>
-                <button id="micBtn" class="secondary" disabled>Microfone</button>
-                <button id="clearBtn" class="secondary">Limpar</button>
+        <div class="sidebar-section">
+            <div class="sidebar-label">Sessao</div>
+            <div class="status-pill">
+                <span class="status-dot" id="statusDot"></span>
+                <span id="status">desconectado</span>
             </div>
+        </div>
 
-            <div>
-                <label>Nível do microfone</label>
-                <div class="meter"><span id="level"></span></div>
+        <div class="sidebar-section">
+            <div class="sidebar-label">Controles</div>
+            <div class="btn-row">
+                <button class="btn primary" id="connectBtn">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5l7 7-7 7"/></svg>
+                    Conectar
+                </button>
+                <button class="btn" id="disconnectBtn" disabled>
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6m0-6l-6 6"/></svg>
+                    Desconectar
+                </button>
+                <button class="btn" id="clearBtn">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+                    Limpar conversa
+                </button>
             </div>
-        </aside>
+            <div class="meter"><span id="level"></span></div>
+        </div>
 
-        <section class="panel storybook">
-            <header>
-                <h1>Conversa</h1>
-                <span class="event-count" id="eventCount">0 eventos</span>
-            </header>
-            <div class="events" id="events"></div>
+        <div class="sidebar-spacer"></div>
+
+        <div class="sidebar-section">
+            <div class="sidebar-label">Base de conhecimento</div>
+            <label class="upload-drop" id="uploadDrop">
+                <input type="file" id="uploadInput" class="upload-input" accept=".md,.markdown,.txt">
+                <div class="upload-icon">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                        <polyline points="17 8 12 3 7 8"/>
+                        <line x1="12" y1="3" x2="12" y2="15"/>
+                    </svg>
+                </div>
+                <div class="upload-title">Enviar arquivo .md</div>
+                <div class="upload-hint">Clique ou arraste aqui</div>
+            </label>
+            <div class="upload-info">
+                <div>
+                    <div class="upload-info-label">Cache</div>
+                    <div class="upload-info-value"><span id="cacheSize">-</span> chunks</div>
+                </div>
+                <div id="uploadStatus" style="text-align: right; flex: 1; font-size: 12px; color: var(--text-muted);">Aguardando upload</div>
+            </div>
+        </div>
+    </aside>
+
+    <main class="main">
+        <header class="topbar">
+            <div class="topbar-title">Conversa</div>
+            <div class="topbar-meta" id="eventCount">0 mensagens</div>
+        </header>
+
+        <section class="thread" id="thread">
+            <div class="thread-inner" id="threadInner">
+                <div class="empty" id="empty">
+                    <div class="empty-icon">
+                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+                    </div>
+                    <div class="empty-title">Pronto para conversar</div>
+                    <div class="empty-sub">Conecte e fale ao microfone para tirar duvidas sobre investimentos do Seubanco.</div>
+                </div>
+            </div>
         </section>
-    </section>
-</main>
+
+        <div class="composer">
+            <div class="composer-inner">
+                <div class="composer-state" id="composerState">
+                    <span>Conecte para iniciar a conversa</span>
+                </div>
+                <div class="composer-meter"><span id="composerLevel"></span></div>
+                <button class="mic-fab" id="micBtn" disabled aria-label="Microfone">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                        <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                        <line x1="12" y1="19" x2="12" y2="23"/>
+                        <line x1="8" y1="23" x2="16" y2="23"/>
+                    </svg>
+                </button>
+            </div>
+        </div>
+    </main>
+</div>
 
 <script>
     const statusEl = document.querySelector("#status");
-    const eventsEl = document.querySelector("#events");
+    const statusDot = document.querySelector("#statusDot");
+    const threadInner = document.querySelector("#threadInner");
+    const emptyEl = document.querySelector("#empty");
     const eventCountEl = document.querySelector("#eventCount");
     const connectBtn = document.querySelector("#connectBtn");
     const disconnectBtn = document.querySelector("#disconnectBtn");
     const micBtn = document.querySelector("#micBtn");
     const clearBtn = document.querySelector("#clearBtn");
     const levelEl = document.querySelector("#level");
+    const composerLevelEl = document.querySelector("#composerLevel");
+    const composerStateEl = document.querySelector("#composerState");
+    const uploadInput = document.querySelector("#uploadInput");
+    const uploadDrop = document.querySelector("#uploadDrop");
+    const uploadStatus = document.querySelector("#uploadStatus");
+    const cacheSizeEl = document.querySelector("#cacheSize");
 
     const TARGET_SAMPLE_RATE = 16000;
     let socket;
@@ -359,6 +678,19 @@
     disconnectBtn.addEventListener("click", disconnect);
     micBtn.addEventListener("click", toggleMicrophone);
     clearBtn.addEventListener("click", clearEvents);
+    uploadInput.addEventListener("change", handleUpload);
+    uploadDrop.addEventListener("dragover", e => { e.preventDefault(); uploadDrop.classList.add("dragover"); });
+    uploadDrop.addEventListener("dragleave", () => uploadDrop.classList.remove("dragover"));
+    uploadDrop.addEventListener("drop", e => {
+        e.preventDefault();
+        uploadDrop.classList.remove("dragover");
+        if (e.dataTransfer.files.length > 0) {
+            uploadInput.files = e.dataTransfer.files;
+            handleUpload();
+        }
+    });
+
+    refreshKnowledgeStatus();
 
     async function connect() {
         if (socket && socket.readyState === WebSocket.OPEN) return;
@@ -366,32 +698,32 @@
         intentionalDisconnect = false;
         lastError = null;
         await prepareAudioContext();
-        setStatus("conectando");
+        setStatus("conectando", "warn");
+        setComposerState("Estabelecendo conexao...", false);
         socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/voice`);
 
         socket.addEventListener("open", () => {
-            setStatus("conectando elevenlabs");
+            setStatus("conectando elevenlabs", "warn");
             connectBtn.disabled = true;
             disconnectBtn.disabled = false;
             micBtn.disabled = true;
-            // Inicia a conversa no backend; o microfone só liga quando a ElevenLabs responde ready.
             sendJson({type: "start"});
-            console.info("Local WebSocket opened. Waiting for ElevenLabs.");
         });
 
         socket.addEventListener("message", event => handleServerMessage(JSON.parse(event.data)));
         socket.addEventListener("close", () => {
             stopMicrophone();
-            setStatus(lastError && !intentionalDisconnect ? "erro" : "desconectado");
+            const errored = lastError && !intentionalDisconnect;
+            setStatus(errored ? "erro" : "desconectado", errored ? "error" : "");
+            setComposerState(errored ? lastError : "Conecte para iniciar a conversa", false);
             connectBtn.disabled = false;
             disconnectBtn.disabled = true;
             micBtn.disabled = true;
-            console.info(lastError && !intentionalDisconnect ? `Local WebSocket closed after error: ${lastError}` : "Local WebSocket closed.");
+            micBtn.classList.remove("recording");
         });
         socket.addEventListener("error", () => {
             lastError = "Falha no WebSocket local.";
-            setStatus("erro");
-            console.error("Falha no WebSocket local.");
+            setStatus("erro", "error");
         });
     }
 
@@ -407,7 +739,6 @@
             stopMicrophone();
             return;
         }
-
         await startMicrophone();
     }
 
@@ -416,7 +747,6 @@
         audioChunkCount = 0;
 
         try {
-            // Captura o microfone do navegador em mono para transformar em PCM 16 kHz.
             audioContext = audioContext || new AudioContext();
             await audioContext.resume();
             mediaStream = await navigator.mediaDevices.getUserMedia({
@@ -428,10 +758,10 @@
                 }
             });
         } catch (error) {
-            lastError = `Microfone não autorizado ou indisponível: ${error.message}`;
-            setStatus("erro");
+            lastError = `Microfone nao autorizado ou indisponivel: ${error.message}`;
+            setStatus("erro", "error");
+            setComposerState(lastError, false);
             micBtn.disabled = false;
-            console.error(lastError);
             return;
         }
 
@@ -442,24 +772,22 @@
             if (!recording || !isSocketOpen()) return;
 
             const input = event.inputBuffer.getChannelData(0);
-            levelEl.style.width = `${Math.min(100, rms(input) * 220)}%`;
+            const lvl = Math.min(100, rms(input) * 220);
+            levelEl.style.width = `${lvl}%`;
+            composerLevelEl.style.width = `${lvl}%`;
 
             const downsampled = downsample(input, audioContext.sampleRate, TARGET_SAMPLE_RATE);
             const pcm16 = floatToPcm16(downsampled);
-            // Cada frame de áudio vai para o backend como base64 pelo WebSocket local.
             if (sendJson({type: "audio", audio: arrayBufferToBase64(pcm16.buffer)})) {
                 audioChunkCount += 1;
-                if (audioChunkCount <= 5 || audioChunkCount % 50 === 0) {
-                    console.debug("Browser audio sent to backend", {audioChunkCount});
-                }
             }
         };
 
         sourceNode.connect(processorNode);
         processorNode.connect(audioContext.destination);
         recording = true;
-        micBtn.textContent = "Parar";
-        console.info("Microfone ativo.");
+        micBtn.classList.add("recording");
+        setComposerState("Ouvindo...", true);
     }
 
     async function prepareAudioContext() {
@@ -467,14 +795,15 @@
             audioContext = audioContext || new AudioContext({sampleRate: TARGET_SAMPLE_RATE});
             await audioContext.resume();
         } catch (error) {
-            console.error(`Não foi possível preparar áudio: ${error.message}`);
+            console.error(`Nao foi possivel preparar audio: ${error.message}`);
         }
     }
 
     function stopMicrophone() {
         recording = false;
         levelEl.style.width = "0";
-        micBtn.textContent = "Microfone";
+        composerLevelEl.style.width = "0";
+        micBtn.classList.remove("recording");
 
         if (processorNode) {
             processorNode.disconnect();
@@ -491,55 +820,57 @@
     function handleServerMessage(message) {
         switch (message.type) {
             case "ready":
-                setStatus("ouvindo");
+                setStatus("conectado", "live");
+                setComposerState("Microfone ativo. Pode falar.", true);
                 micBtn.disabled = false;
-                // A conversa remota abriu; a partir daqui a fala do usuário pode ser enviada.
-                console.info("ElevenLabs conversation ready", {conversationId: message.conversationId || null});
                 startMicrophone();
                 break;
             case "audio":
                 lastNativeAudioAt = Date.now();
-                console.debug("ElevenLabs audio received", {base64Length: message.audio ? message.audio.length : 0});
-                // Áudio PCM 16 kHz retornado pela ElevenLabs para tocar no navegador.
                 playPcm16(message.audio);
                 break;
             case "user_transcript":
-                // Transcrição da fala do usuário feita pela ElevenLabs.
-                if (message.text) addEvent("user", "você", message.text);
+                if (message.text) addMessage("user", "Voce", message.text);
                 break;
             case "agent_response":
-                // Texto da resposta do agente; o áudio nativo chega no evento audio.
                 if (message.text) {
-                    addEvent("agent", "agente", message.text);
+                    addMessage("agent", "Assistente", message.text);
                     speakAgentFallback(message.text);
                 }
                 break;
             case "client_tool_call":
-                console.debug("Client tool call", message);
+                if (message.toolName) addMessage("tool", null, `Buscando: ${truncate(extractQuery(message), 80)}`);
                 break;
             case "client_tool_result":
-                console.debug("Client tool result", message);
                 break;
             case "interruption":
-                console.debug("ElevenLabs interruption event");
                 break;
             case "error":
                 lastError = message.message || "Erro desconhecido.";
-                setStatus("erro");
-                console.error(message.message || "Erro desconhecido.");
+                setStatus("erro", "error");
+                addMessage("error", null, lastError);
                 break;
-            case "unknown":
-                console.debug("Unknown server event", message);
-                break;
-            default:
-                console.debug("Server event", message);
         }
+    }
+
+    function extractQuery(message) {
+        try {
+            const params = JSON.parse(message.parameters || "{}");
+            return params.query || message.toolName || "";
+        } catch {
+            return message.toolName || "";
+        }
+    }
+
+    function truncate(text, max) {
+        const t = String(text || "");
+        return t.length > max ? t.slice(0, max - 1) + "..." : t;
     }
 
     function playPcm16(base64) {
         if (!base64) return;
         audioContext = audioContext || new AudioContext({sampleRate: TARGET_SAMPLE_RATE});
-        audioContext.resume().catch(error => console.warn("AudioContext resume failed", error));
+        audioContext.resume().catch(() => {});
 
         const bytes = base64ToUint8Array(base64);
         const pcm = new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 2));
@@ -560,33 +891,21 @@
     }
 
     function speakAgentFallback(text) {
-        if (!("speechSynthesis" in window)) {
-            console.warn("speechSynthesis is not available in this browser");
-            return;
-        }
-
+        if (!("speechSynthesis" in window)) return;
         const cleanedText = cleanSpeechText(text);
         if (!cleanedText) return;
 
         setTimeout(() => {
-            if (Date.now() - lastNativeAudioAt < 1200) {
-                console.debug("Skipping speechSynthesis fallback because native audio arrived");
-                return;
-            }
-
+            if (Date.now() - lastNativeAudioAt < 1200) return;
             window.speechSynthesis.cancel();
             const utterance = new SpeechSynthesisUtterance(cleanedText);
             utterance.lang = "pt-BR";
-            utterance.rate = 0.92;
-            utterance.pitch = 1.08;
+            utterance.rate = 0.96;
+            utterance.pitch = 1.0;
             utterance.volume = 1;
-
             const voice = window.speechSynthesis.getVoices()
-                .find(candidate => candidate.lang && candidate.lang.toLowerCase().startsWith("pt"));
+                .find(c => c.lang && c.lang.toLowerCase().startsWith("pt"));
             if (voice) utterance.voice = voice;
-
-            utterance.onstart = () => console.debug("speechSynthesis fallback started", {textLength: cleanedText.length});
-            utterance.onerror = event => console.warn("speechSynthesis fallback failed", event);
             window.speechSynthesis.speak(utterance);
         }, 350);
     }
@@ -608,45 +927,116 @@
         return socket && socket.readyState === WebSocket.OPEN;
     }
 
-    function setStatus(value) {
+    function setStatus(value, dotClass) {
         statusEl.textContent = value;
+        statusDot.className = "status-dot" + (dotClass ? " " + dotClass : "");
     }
 
-    function addEvent(kind, label, text) {
-        const item = document.createElement("div");
-        item.className = `event ${kind}`;
-        item.innerHTML = `<small>${escapeHtml(label)}</small>${escapeHtml(text)}`;
-        eventsEl.appendChild(item);
-        eventsEl.scrollTop = eventsEl.scrollHeight;
+    function setComposerState(text, pulsing) {
+        composerStateEl.innerHTML = "";
+        if (pulsing) {
+            const pulse = document.createElement("span");
+            pulse.className = "pulse";
+            composerStateEl.appendChild(pulse);
+        }
+        const span = document.createElement("span");
+        span.textContent = text;
+        composerStateEl.appendChild(span);
+    }
+
+    function addMessage(kind, label, text) {
+        if (emptyEl && emptyEl.parentNode) emptyEl.remove();
+
+        const wrap = document.createElement("div");
+        wrap.className = `msg ${kind}`;
+
+        const avatar = document.createElement("div");
+        avatar.className = "msg-avatar";
+        avatar.textContent = kind === "user" ? "VC" : "SB";
+        wrap.appendChild(avatar);
+
+        const body = document.createElement("div");
+        body.className = "msg-body";
+
+        if (label && (kind === "user" || kind === "agent")) {
+            const role = document.createElement("div");
+            role.className = "msg-role";
+            role.textContent = label;
+            body.appendChild(role);
+        }
+
+        const content = document.createElement("div");
+        content.className = "msg-content";
+        content.textContent = text;
+        body.appendChild(content);
+
+        wrap.appendChild(body);
+        threadInner.appendChild(wrap);
+
+        const thread = document.querySelector("#thread");
+        thread.scrollTop = thread.scrollHeight;
+
         eventCount += 1;
-        eventCountEl.textContent = `${eventCount} ${eventCount === 1 ? "evento" : "eventos"}`;
+        eventCountEl.textContent = `${eventCount} ${eventCount === 1 ? "mensagem" : "mensagens"}`;
     }
 
     function clearEvents() {
-        eventsEl.innerHTML = "";
+        threadInner.innerHTML = "";
         eventCount = 0;
-        eventCountEl.textContent = "0 eventos";
+        eventCountEl.textContent = "0 mensagens";
+
+        const empty = document.createElement("div");
+        empty.className = "empty";
+        empty.id = "empty";
+        empty.innerHTML = `
+            <div class="empty-icon">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+            </div>
+            <div class="empty-title">Pronto para conversar</div>
+            <div class="empty-sub">Conecte e fale ao microfone para tirar duvidas sobre investimentos do Seubanco.</div>
+        `;
+        threadInner.appendChild(empty);
     }
 
-    function formatToolResult(message) {
+    async function handleUpload() {
+        const file = uploadInput.files && uploadInput.files[0];
+        if (!file) return;
+
+        uploadStatus.textContent = `Enviando ${truncate(file.name, 22)}...`;
+        const fd = new FormData();
+        fd.append("file", file);
+
         try {
-            const result = JSON.parse(message.result);
-            if (result.main_character_name) {
-                return `Personagem principal definido: ${result.main_character_name}`;
+            const res = await fetch("/api/knowledge/upload", { method: "POST", body: fd });
+            if (!res.ok) {
+                const errText = await res.text();
+                uploadStatus.textContent = `Falha: ${truncate(errText, 40)}`;
+                return;
             }
-            return result.response_text || message.result;
-        } catch {
-            return message.result || `${message.toolName} respondida`;
+            const data = await res.json();
+            uploadStatus.innerHTML = `${data.insertedChunks} chunks<br><span style="color: var(--text-subtle);">${truncate(data.source, 22)}</span>`;
+            cacheSizeEl.textContent = data.cacheSize;
+        } catch (e) {
+            uploadStatus.textContent = `Erro: ${truncate(e.message, 40)}`;
+        } finally {
+            uploadInput.value = "";
         }
+    }
+
+    async function refreshKnowledgeStatus() {
+        try {
+            const res = await fetch("/api/knowledge/status");
+            if (!res.ok) return;
+            const data = await res.json();
+            cacheSizeEl.textContent = data.cacheSize;
+        } catch {}
     }
 
     function downsample(input, inputRate, outputRate) {
         if (inputRate === outputRate) return input;
-
         const ratio = inputRate / outputRate;
         const length = Math.round(input.length / ratio);
         const result = new Float32Array(length);
-
         for (let i = 0; i < length; i++) {
             const start = Math.floor(i * ratio);
             const end = Math.min(input.length, Math.floor((i + 1) * ratio));
@@ -654,7 +1044,6 @@
             for (let j = start; j < end; j++) sum += input[j];
             result[i] = sum / Math.max(1, end - start);
         }
-
         return result;
     }
 
@@ -687,15 +1076,6 @@
         const bytes = new Uint8Array(binary.length);
         for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
         return bytes;
-    }
-
-    function escapeHtml(value) {
-        return String(value)
-            .replaceAll("&", "&amp;")
-            .replaceAll("<", "&lt;")
-            .replaceAll(">", "&gt;")
-            .replaceAll("\"", "&quot;")
-            .replaceAll("'", "&#039;");
     }
 </script>
 </body>

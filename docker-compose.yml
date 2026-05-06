@@ -1,0 +1,22 @@
+name: test-voice-pgvector
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    container_name: test-voice-pgvector
+    environment:
+      POSTGRES_DB: test_voice
+      POSTGRES_USER: test_voice
+      POSTGRES_PASSWORD: test_voice
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgvector_data:/var/lib/postgresql/data
+      - ./src/main/resources/db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U test_voice -d test_voice"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pgvector_data:
