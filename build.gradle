@@ -38,4 +38,5 @@ dependencies {
 
 tasks.named('test') {
     useJUnitPlatform()
+    jvmArgs '--enable-native-access=ALL-UNNAMED', '-XX:+UseCompactObjectHeaders'
 }

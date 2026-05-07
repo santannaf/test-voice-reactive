@@ -7,10 +7,10 @@ public record OpenAIProperties(
         String apiKey,
         String baseUrl,
         String embeddingModel,
-        int embeddingDimensions
+        int embeddingDimensions,
+        String chatModel
 ) {
-
-    public boolean configured() {
-        return apiKey != null && !apiKey.isBlank();
+    public boolean notConfigured() {
+        return apiKey == null || apiKey.isBlank();
     }
 }

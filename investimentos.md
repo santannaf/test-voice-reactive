@@ -37,3 +37,25 @@ Depende do tipo de CDB que você contratou no banco Seubanco. Existem tres modal
 Atenção: o imposto de renda sobre o rendimento segue a tabela regressiva, variando de 22,5% (para resgates com menos de 180 dias) até 15% (para resgates após 720 dias). Resgates com menos de 30 dias também sofrem incidência de IOF.
 
 Em caso de dúvidas, você pode falar com o atendimento Seubanco pelo telefone 4004-1234 (capitais) ou 0800-123-4567 (demais regiões), de segunda a sexta, das 8h as 20h.
+
+## O Seubanco oferece renda variável?
+
+Sim, o banco Seubanco oferece produtos de renda variável dentro da plataforma de investimentos. Os produtos disponíveis são:
+
+- **Ações à vista**: compra e venda de ações listadas na B3, com liquidação em D+2.
+- **Fundos imobiliários (FIIs)**: cotas de fundos listados em bolsa, com rendimentos mensais isentos de imposto de renda para pessoa física, conforme regras vigentes.
+- **ETFs**: fundos de índice como BOVA11, IVVB11 e SMAL11.
+- **BDRs**: recibos de ações estrangeiras (ex: Apple, Microsoft, Alphabet) negociados na B3.
+- **Fundos de ações**: fundos geridos com carteira em renda variável, com aplicação mínima a partir de R$ 100,00.
+
+Para operar renda variável, siga os passos:
+
+1. Acesse o aplicativo Seubanco e abra o menu **Investimentos**.
+2. Toque em **Renda variável** e em seguida em **Abrir conta na corretora**. A corretora Seubanco DTVM e parceira do banco e a abertura e gratuita.
+3. Assine digitalmente o termo de adesão a renda variável e o questionario de suitability (perfil de investidor).
+4. Após aprovação (geralmente no mesmo dia útil), o menu **Renda variável** libera as opções **Comprar**, **Vender** e **Book de ofertas**.
+5. As ordens são enviadas em horário de pregão da B3 (10h às 17h, com after-market até 18h para ações selecionadas).
+
+Atenção: operações de renda variável têm imposto de renda de 15% sobre o lucro em vendas comuns e 20% em day trade, com recolhimento via DARF de responsabilidade do investidor. Vendas até R$ 20.000,00 no mês em operações comuns são isentas. O Seubanco emite o informe anual de rendimentos para auxiliar na declaração.
+
+Para falar com a mesa de operações ou tirar dúvidas sobre renda variável, ligue para 4004-1234 (capitais) ou 0800-123-4567 (demais regiões), de segunda a sexta, das 9h as 18h.

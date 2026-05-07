@@ -33,7 +33,7 @@ Acesse `http://localhost:8080/`. Frontend HTML em `src/main/resources/static/ind
 - Backend encaminha como `user_audio_chunk`.
 - ElevenLabs detecta fim de fala (VAD) → ASR → LLM Agent.
 - LLM agent decide chamar Client Tool `search_knowledge` se precisar de contexto factual.
-- Backend executa RAG (embed query → cosine similarity → topK chunks) e devolve `client_tool_result`.
+- Backend executa RAG híbrido (embed query OpenAI **em paralelo** com BM25 PT-BR no Postgres → fusão por Reciprocal Rank Fusion → threshold + rescue) e devolve `client_tool_result`.
 - Agent gera resposta usando contexto + voz TTS.
 - Browser toca PCM e mostra transcrição.
 
@@ -59,28 +59,37 @@ Sequência completa quando o usuário faz uma pergunta factual:
 4. **Dispatcher → processor (backend)**
     - `ToolCallDispatcher` faz roteamento por nome. `search_knowledge` cai em `KnowledgeToolProcessor`.
     - Processor faz parse de `parameters.query`, valida não-vazia.
-    - Chama `SearchKnowledgeUseCase.search(query, params)` com `params = SearchKnowledgeUseCase.defaults()` (`topK=5`, `threshold=0.55`, `maxContextChars=800`).
+    - Chama `SearchKnowledgeUseCase.search(query, params)` com `params = SearchKnowledgeUseCase.defaults()` (`topK=5`, `threshold=0.70`, `maxContextChars=800`).
 
-5. **Embed da query (OpenAI)**
-    - `OpenAIEmbeddingClient.embed(query)`:
-        - Normaliza key (`trim().toLowerCase()`).
-        - Tenta cache LRU 256 entradas (key = string normalizada). Se hit → retorna `float[1536]` em ~0ms.
-        - Se miss → `POST /v1/embeddings` (model `text-embedding-3-small`, dimensions 1536). Latência típica 200–400ms quando o pool TLS está quente; sem warmup chega a ~1s.
-        - Resposta parseada em `float[]` e populada no cache.
+5. **Recuperação híbrida em paralelo (`Mono.zip`)**
 
-6. **Busca por similaridade (in-memory, brute force)**
-    - `SearchKnowledgeUseCase.search` lê snapshot atual do cache (`KnowledgeRepository.snapshot()`), populado no startup por `KnowledgeCacheWarmup` chamando `reloadCache()` (`SELECT id, section, content, embedding FROM search_knowledge`).
-    - Se cache vazio: retorna `SearchOutcome` vazio.
-    - `rankBruteForce(all, queryVec, params)`:
-        - Calcula `norm(queryVec)` uma vez.
-        - Itera todos os `KnowledgeChunk` do cache. Para cada um, computa cosine similarity entre `queryVec` e `chunk.embedding()`.
-        - Mantém heap topK (`PriorityQueue` ordenado pelo menor score) sem aplicar threshold ainda.
-        - Após varrer tudo, ordena topK desc por score.
-        - Loga `KNOWLEDGE_SEARCH_TOPK_RAW threshold=... entries=score:section|...` (visibilidade total).
-        - Filtra por `threshold` (atualmente 0.55). Resultado final = chunks com `score >= threshold`.
-    - Por que brute force: hoje a base tem ~3 chunks. Cosine + heap em `~10ms`. Indice ANN (HNSW) só faz sentido com milhares de chunks (ver seção "Quando trocar para HNSW").
+   `SearchKnowledgeUseCase` dispara duas operações concorrentes:
 
-7. **Build do contexto (backend)**
+   - **(5a) Embed da query (OpenAI)**: `OpenAIEmbeddingClient.embed(query)`. Normaliza, tenta cache LRU 256 entradas. Miss → `POST /v1/embeddings` (`text-embedding-3-small`, 1536d). Pool TLS quente: 150–250ms. Sem warmup: ~1s.
+   - **(5b) BM25 PT-BR (Postgres)**: `KnowledgeRepository.bm25Search(query, topK*5)`. Roda `SELECT id, ts_rank_cd(content_tsv, websearch_to_tsquery('portuguese', $1)) ... LIMIT $2` em índice GIN. Coluna `content_tsv tsvector GENERATED ALWAYS AS (to_tsvector('portuguese', section || ' ' || content)) STORED`. Latência típica 5–25ms.
+
+   `Mono.zip(embedMono, bm25Mono)` aguarda ambos. O custo total é dominado pelo embed HTTP — BM25 cabe inteiro dentro do orçamento dele.
+
+6. **Ranking denso (in-memory, sobre cache de vetores)**
+
+   Cache (`KnowledgeRepository.snapshot()`) carrega `List<KnowledgeVector>` no startup, com `UNION ALL` entre `search_knowledge` (chunks ORIGINAL) e `search_knowledge_paraphrase` (paráfrases pré-geradas no ingest). Cada chunk pode ter N+1 vetores (1 original + N paráfrases).
+
+   `denseRank`:
+   - Calcula `norm(queryVec)` uma vez.
+   - Itera todos os `KnowledgeVector` (ORIGINAL + PARAPHRASE). Cosine similarity para cada vetor.
+   - Aplica **score floor 0.30** (descarta cosine baixo antes da fusão — limpeza grátis, evita ruído no RRF).
+   - Dedup por `knowledgeId`: max score vence (paráfrase com cosine maior representa o chunk).
+   - Ordena desc. Loga `KNOWLEDGE_HYBRID_DENSE floor=... entries=score:knowledgeId:kind|...`.
+
+7. **Reciprocal Rank Fusion (RRF, k=60)**
+
+   `fuseRRF`:
+   - Constrói `denseRankByChunk: Map<Long, Integer>` (rank no ranking denso) e `bm25RankByChunk: Map<Long, Integer>` (rank na lista BM25).
+   - Para cada `knowledgeId` na união: `fusedScore = 1/(k + denseRank) + 1/(k + bm25Rank)` (k=60, ausência conta como rank infinito).
+   - Ordena desc por `fusedScore`.
+   - **Filtro final híbrido**: aceita chunk se `denseScore >= threshold` (0.70) **OU** `bm25Rank <= 3` (BM25 rescue). Permite chunks com cosine 0.30–0.70 entrarem se forem fortes em BM25 (sinal léxico forte). Logs `KNOWLEDGE_HYBRID_BM25 returned=N entries=...` e `KNOWLEDGE_HYBRID_FUSED rrfK=60 entries=...`.
+
+8. **Build do contexto (backend)**
     - `buildContext(results, maxContextChars)` concatena os chunks rankeados em texto plano:
       ```
       [score=0.691 section=Como eu resgato um CDB?]
@@ -91,28 +100,31 @@ Sequência completa quando o usuário faz uma pergunta factual:
       ```
     - Trunca em `maxContextChars=800` para evitar inflar o prompt do LLM ElevenLabs.
 
-8. **Resposta para a tool (backend → ElevenLabs)**
+9. **Resposta para a tool (backend → ElevenLabs)**
     - `KnowledgeToolProcessor` empacota `{ "results": [...], "context": "..." }` em JSON.
     - `ElevenLabsReactiveClient.handleProviderEvent` faz `tryEmitNext` no `toolResultSink` com payload `{"type":"client_tool_result","tool_call_id":"...","result":"<json>","is_error":false}`.
     - Esse payload sai pelo mesmo WebSocket Convai pelo merge no `outboundPayloads`.
     - Log `LATENCY_TOOL_DISPATCH_MS` mede passos 3→8.
 
-9. **Geração da resposta (ElevenLabs)**
+10. **Geração da resposta (ElevenLabs)**
     - LLM agent recebe o `context` + system prompt + histórico.
     - Gera resposta e emite `agent_response_event` (texto) + stream de `audio_event` (PCM).
     - `LATENCY_TOOL_TO_AGENT_RESPONSE_MS` mede do envio do tool result até o `agent_response_event`. Geralmente o gargalo dominante (~1.5–2.5s).
 
-10. **Áudio de volta (ElevenLabs → backend → browser)**
+11. **Áudio de volta (ElevenLabs → backend → browser)**
     - Cada `audio_event` vira `ElevenLabsEvent.Audio` no backend, repassado pelo handler WebSocket browser.
     - HTML decoda base64 PCM e toca via Web Audio API.
 
 ### Atalhos e decisões importantes do RAG
 
-- **Cache em RAM no startup**: `KnowledgeCacheWarmup` (via `@EventListener(ApplicationReadyEvent.class)`) faz `reloadCache()` antes do primeiro tráfego. Sem ida ao banco em runtime de busca.
+- **Cache em RAM no startup**: `KnowledgeCacheWarmup` (via `@EventListener(ApplicationReadyEvent.class)`) faz `reloadCache()` antes do primeiro tráfego. Sem ida ao banco em runtime de busca para o lado denso.
 - **Pre-warm OpenAI no startup**: dispara um `embed("warmup keepalive")` para pagar TLS handshake + DNS antes do primeiro turn real.
 - **Tick periódico**: `@Scheduled(fixedDelay=90s)` chama `embedBatch` (bypassa cache LRU) para manter pool TLS quente. Garante pool dentro do `maxIdleTime=2min`.
 - **LRU local**: queries idênticas (raras em voz, comuns em testes/automação) saltam a chamada OpenAI.
-- **Threshold permissivo (0.55)**: LLM agent reescreve queries em variações ("com" vs "de" liquidez diária). Threshold 0.70 derrubava paráfrases. 0.55 captura paráfrases, e o log `KNOWLEDGE_SEARCH_TOPK_RAW` permite recalibrar pelo dado real.
+- **Hybrid search (paráfrase pré-indexada + BM25 + RRF)**: índice denso cobre paráfrase semântica, índice esparso (BM25 PT-BR) cobre match léxico exato (siglas, nomes próprios, números). RRF (k=60) funde os dois rankings sem precisar normalizar escalas. **BM25 roda em paralelo ao embed (`Mono.zip`)** — cabe inteiro dentro do orçamento HTTP da OpenAI sem custo runtime extra perceptível.
+- **Threshold 0.70 + BM25 rescue rank ≤ 3**: chunk passa se cosine ≥ 0.70 **ou** se BM25 colocou ele entre os 3 primeiros. Resgata casos onde a paráfrase do LLM mata o cosine mas o sinal léxico permanece (ex: "CDB liquidez diária" cai pra 0.65 mas BM25 acerta no rank 1).
+- **Score floor 0.30**: descarta cosine < 0.30 antes da fusão. Sem custo (1ms), evita que ruído sub-0.30 ganhe RRF score significativo só por estar presente em ambas listas.
+- **Paráfrases pré-geradas no ingest (offline)**: `gpt-4.1-nano` gera N=4 variações por chunk durante o upload. Embeddings das paráfrases vão para tabela `search_knowledge_paraphrase`. **Custo runtime zero** — o trabalho aconteceu no ingest, não no turn.
 
 ## Tool da ElevenLabs
 
@@ -147,11 +159,13 @@ Resposta retornada pelo backend:
 
 ### Stack
 
-- OpenAI `text-embedding-3-small` (1536 dimensões).
-- PostgreSQL + extensão `pgvector` (coluna `vector(1536)`).
-- Cache em memória `CopyOnWriteArrayList<KnowledgeChunk>` carregado no startup via `KnowledgeCacheWarmup`.
-- Busca brute force cosine similarity em Java + heap topK (`PriorityQueue`).
-- Cache LRU de embeddings de query (256 entradas, access-ordered) para evitar embedar a mesma string duas vezes.
+- OpenAI `text-embedding-3-small` (1536 dimensões) para embeddings de chunk + paráfrase + query.
+- OpenAI `gpt-4.1-nano` para gerar paráfrases no ingest (offline).
+- PostgreSQL + `pgvector` (coluna `vector(1536)`) + `tsvector` PT-BR (coluna `content_tsv` GENERATED) + GIN index para BM25.
+- Tabela auxiliar `search_knowledge_paraphrase` (N paráfrases por chunk via FK + cascade delete).
+- Cache em memória `CopyOnWriteArrayList<KnowledgeVector>` carregado no startup via `KnowledgeCacheWarmup` (UNION ALL chunk + paráfrase).
+- Recuperação híbrida: cosine bruta em Java + BM25 PT-BR no Postgres em paralelo (`Mono.zip`), fusão por RRF (k=60).
+- Cache LRU de embeddings de query (256 entradas, access-ordered).
 
 ### Por que brute force agora
 
@@ -231,14 +245,14 @@ Logs adicionais úteis:
 
 Evolução das métricas em runs sucessivos no mesmo cenário (pergunta de FAQ sobre "como resgatar CDB de liquidez diária"):
 
-| Métrica                                            | Baseline inicial | Após threshold/LRU/maxContext | Após pool TLS + DNS nativo + tick 90s | Run mais recente |
-|----------------------------------------------------|-----------------:|------------------------------:|--------------------------------------:|-----------------:|
-| `OPENAI_PREWARM_DONE`                              |            ~2148 |                         ~2608 |                                 ~1761 |         **1511** |
-| `LATENCY_VAD_TO_TOOL_CALL_MS`                      |              n/d |                           241 |                                   191 |           **82** |
-| `LATENCY_TOOL_DISPATCH_MS` (RAG completo)          |              n/d |                           920 |                                   421 |          **278** |
-| `LATENCY_TOOL_TO_AGENT_RESPONSE_MS` (LLM Eleven)   |             2970 |                          2172 |                                  2259 |         **1481** |
-| `LATENCY_USER_TO_AGENT_RESPONSE_MS` (E2E pós-fala) |            ~3500 |                          2544 |                                  2677 |         **1756** |
-| Top-K scores (paráfrase)                           | n/d (returned=0) |                 0.690 / 0.657 |                         0.676 / 0.648 |    0.691 / 0.684 |
+| Métrica                                             |  Baseline inicial |  Após threshold/LRU/maxContext |  Após pool TLS + DNS nativo + tick 90s |     Pré-hybrid |  Hybrid (paráfrase + BM25 + RRF) |
+|-----------------------------------------------------|------------------:|-------------------------------:|---------------------------------------:|---------------:|---------------------------------:|
+| `OPENAI_PREWARM_DONE`                               |             ~2148 |                          ~2608 |                                  ~1761 |           1511 |                            ~1500 |
+| `LATENCY_VAD_TO_TOOL_CALL_MS`                       |               n/d |                            241 |                                    191 |             82 |                           70–110 |
+| `LATENCY_TOOL_DISPATCH_MS` (RAG completo)           |               n/d |                            920 |                                    421 |            278 |                      **269–470** |
+| `LATENCY_TOOL_TO_AGENT_RESPONSE_MS` (LLM Eleven)    |              2970 |                           2172 |                                   2259 |           1481 |                        1400–2300 |
+| `LATENCY_USER_TO_AGENT_RESPONSE_MS` (E2E pós-fala)  |             ~3500 |                           2544 |                                   2677 |           1756 |                        1700–2500 |
+| Top-1 score (cosine)                                |  n/d (returned=0) |                  0.690 / 0.657 |                          0.676 / 0.648 |  0.691 / 0.684 |            **0.918** (paráfrase) |
 
 Composição E2E do run mais recente (1756ms):
 
@@ -249,7 +263,7 @@ Composição E2E do run mais recente (1756ms):
 | LLM ElevenLabs gera resposta               | 1481 | 84% |
 | Round-trips WebSocket                      |  ~15 | ~1% |
 
-**Conclusão**: backend pipeline contribui ~360ms (~20%). Resto é provider externo (LLM ElevenLabs) — não há mais espaço significativo para otimização local sem trocar provider/modelo. Correção de threshold 0.70→0.55 foi crítica: antes da mudança a paráfrase do LLM derrubava recall (`returned=0` → fallback). Tick periódico + DNS nativo macOS estabilizaram `TOOL_DISPATCH` em ~280–420ms (vs spikes 920ms quando pool TLS evictava entre sessões).
+**Conclusão**: backend pipeline contribui ~360ms (~20%). Resto é provider externo (LLM ElevenLabs) — não há mais espaço significativo para otimização local sem trocar provider/modelo. Tick periódico + DNS nativo macOS estabilizaram `TOOL_DISPATCH` em ~280–420ms (vs spikes 920ms quando pool TLS evictava entre sessões). Migrar para hybrid (paráfrase pré-indexada + BM25 + RRF) **subiu o Top-1 cosine de 0.69 para 0.92** sem custo runtime perceptível — BM25 cabe em paralelo ao embed, paráfrases são offline. Threshold pôde voltar a 0.70 sem regredir recall.
 
 ### Otimizações já aplicadas
 
@@ -262,13 +276,44 @@ Composição E2E do run mais recente (1756ms):
 7. **Logs enxutos**: áudio chunks, ping/pong e eventos de pipeline jogados para `DEBUG`. INFO só para eventos úteis.
 8. **Correlação correta `firstUserAudio → toolCall`** (e não `userTranscript → toolCall`): ElevenLabs envia `client_tool_call` antes do `user_transcript` final. Antes não aparecia métrica no turn 1.
 9. **Marco `lastUserAudio` adicional** → métrica `LATENCY_VAD_TO_TOOL_CALL_MS` mede ASR final + decisão LLM ElevenLabs sem inflar com silêncio inicial. `LATENCY_AUDIO_TO_TOOL_CALL_MS` mantida para visibilidade do tempo total mic-on → tool.
+10. **Paráfrases pré-indexadas (offline, ingest-time)**: `OpenAIChatClient.paraphrase` gera N=4 variações naturais por chunk via `gpt-4.1-nano` durante `POST /api/knowledge/upload`. `IngestKnowledgeUseCase` envia `[content + paráfrases]` em **um único** `embedBatch`, persiste original em `search_knowledge` e cada paráfrase em `search_knowledge_paraphrase`. Falha ao gerar paráfrase é tolerada (`onErrorResume` retorna lista vazia) — chunk segue indexado com original-only. **Custo runtime: zero**.
+11. **BM25 PT-BR paralelo ao embed**: `Mono.zip(embeddingClient.embed(query), repository.bm25Search(query, topK*5).collectList())`. `bm25Search` consulta índice GIN sobre `content_tsv` (tsvector GENERATED). Latência cabe inteiro dentro dos 150–250ms do embed HTTP. Resultados convivem com o ranking denso via RRF (k=60). Resgate por rank ≤ 3 garante que match léxico forte sobrevive cosine fraco.
+12. **Score floor 0.30 + dedup por chunk**: `denseRank` aplica floor antes do RRF e mantém `bestPerChunk` (max score por `knowledgeId`) — paráfrase com cosine maior representa o chunk no ranking final, sem inflar a lista com várias entradas do mesmo chunk.
 
 ### Tuning RAG (threshold + diagnóstico)
 
-- **Threshold cosine baixado 0.70 → 0.55** em `application.properties` (`test-voice.knowledge.default-threshold`).
-   - Motivo: LLM agent reescreve a query em variações ("como resgatar CDB **com** liquidez diária" vs "**de** liquidez diária"). Diferenças pequenas em PT-BR derrubam cosine abaixo de 0.70 com `text-embedding-3-small` em base pequena. Resultado prático: `returned=0` e fallback do agent ("Não tenho essa informação").
-   - Trade-off: threshold mais permissivo aumenta risco de retornar chunk pouco relacionado. Aceitável para FAQ pequena (~3 chunks). Quando base crescer, recalibrar com base nos scores observados.
-- **Log diagnóstico `KNOWLEDGE_SEARCH_TOPK_RAW`** em `SearchKnowledgeUseCase.rankBruteForce`. Imprime topK *sem* filtro de threshold, formato `score:section|score:section|...`. Permite calibrar threshold por dado real, não por palpite.
+Properties relevantes em `application.properties`:
+
+```properties
+test-voice.openai.chat-model=gpt-4.1-nano
+test-voice.knowledge.default-threshold=0.70
+test-voice.knowledge.score-floor=0.30
+test-voice.knowledge.paraphrases-per-chunk=4
+test-voice.knowledge.rrf-k=60
+```
+
+Decisões:
+
+- **Threshold subiu 0.55 → 0.70**: com paráfrases pré-indexadas, cosine de paráfrase passa fácil de 0.85–0.95. Threshold 0.70 corta ruído sem perder recall, e o BM25 rescue garante que match léxico forte não morre se cosine ficar 0.55–0.69.
+- **Score floor 0.30**: limpeza pré-fusão. Sub-0.30 é ruído puro em PT-BR com `text-embedding-3-small`.
+- **N=4 paráfrases por chunk**: equilíbrio entre custo de ingest (~$0.0002/chunk com `gpt-4.1-nano`) e cobertura semântica. Subir N tem retorno decrescente.
+- **RRF k=60**: valor padrão da literatura; suaviza a influência relativa do top-1 vs top-N. Mexer só se o ranking final favorecer demais um lado (raro).
+- **Logs estruturados**:
+   - `KNOWLEDGE_HYBRID_DENSE floor=... entries=score:knowledgeId:kind|...` — ranking denso pós-floor.
+   - `KNOWLEDGE_HYBRID_BM25 returned=N entries=score:knowledgeId|...` — top BM25.
+   - `KNOWLEDGE_HYBRID_FUSED rrfK=60 entries=fused:knowledgeId:dense=...:bm25Rank=...|...` — ranking final pós-RRF, antes do filtro threshold/rescue.
+   - `KNOWLEDGE_SEARCH_DONE query=... topK=... threshold=... returned=... elapsedMs=...` — fim do search.
+
+### Aplicar migration
+
+A migration de habilitação do hybrid (tsvector GENERATED + GIN index + tabela `search_knowledge_paraphrase`) está em `src/main/resources/db/migrations/001_hybrid_rag.sql`. Idempotente (`IF NOT EXISTS`). Aplicar manualmente:
+
+```bash
+docker exec -i test-voice-pgvector psql -U test_voice -d test_voice \
+  < src/main/resources/db/migrations/001_hybrid_rag.sql
+```
+
+Após aplicar, refazer upload do markdown (`POST /api/knowledge/upload`) para gerar paráfrases e popular embeddings.
 
 ### Pontos de melhoria abertos (latência)
 
@@ -285,24 +330,33 @@ Por ordem de impacto esperado:
    - Ajustar `silence_threshold` / `min_silence_duration` no agent para detectar fim de fala mais cedo.
    - Trade-off: cortar usuário no meio se baixar demais.
 4. **RAG search**:
-   - Hoje brute force ~10ms em ~100 chunks. Não é gargalo.
-   - Quando virar (>10k chunks), migrar para HNSW (ver seção acima).
-   - **Recall**: threshold rígido em base pequena causa falso negativo por paráfrase (ver seção "Tuning RAG"). Alternativas mais robustas:
-      - Reescrever query do usuário internamente (ex: rodar uma query expansion via LLM antes do embed).
-      - Indexar paráfrases pré-geradas por chunk (1 chunk → N embeddings).
-      - Re-ranker (cross-encoder) sobre topK candidatos para evitar baixar threshold demais.
+   - Hoje cosine bruta ~10ms em poucas centenas de vetores (chunks + paráfrases). Não é gargalo.
+   - Quando virar (>10k vetores), migrar denso para HNSW (ver seção acima). BM25 já está em índice GIN nativo.
+   - **BM25 query type**: hoje usamos `websearch_to_tsquery('portuguese', $1)`, que é AND restritivo (lematiza e une todos os termos com `&`). Em queries longas tipo *"fundos de investimento ou renda variável no banco Seubanco"*, vira `'fund' & 'invest' & 'rend' & 'variável' & 'banc' & 'seubanc'` e nenhum chunk casa todos. Ação futura: trocar por `plainto_tsquery` (OR implícito) ou montar query manual com `:* | :*`. Trade-off: mais matches, mais ruído — RRF resolve a ordenação, e o filtro final continua exigindo cosine ≥ threshold ou bm25Rank ≤ 3.
+   - **Re-ranker (cross-encoder)** sobre topK do RRF para reordenação fina. Custo runtime extra (50–200ms se rodar local pequeno; 200ms+ se Cohere API). **Não recomendado para voz** — o ganho marginal não justifica o orçamento de latência. Reservar para variantes não-voz da pipeline.
 5. **HTTP/2 ou conexão persistente OpenAI**:
    - Já temos `keepAlive(true)` no `HttpClient`. Próximo passo seria HTTP/2 multiplex se OpenAI suportar.
 
 ---
 
-## Endpoint auxiliar
+## Endpoints auxiliares
 
 ```text
 GET /api/voice/status
 ```
 
 Retorna se `ELEVENLABS_API_KEY` e `ELEVENLABS_AGENT_ID` foram encontrados.
+
+```text
+POST /api/knowledge/upload      multipart/form-data file=<markdown>
+GET  /api/knowledge/search      ?query=...&topK=5&threshold=0.70&maxContextChars=800
+GET  /api/knowledge/status      → {cacheChunks, cacheVectors}
+POST /api/knowledge/reload      → recarrega cache do banco sem restart
+```
+
+`upload` aplica chunking por H2 (`## ...`), gera N=4 paráfrases por chunk via `gpt-4.1-nano`, persiste original + paráfrases com embedding, recarrega cache. Resposta inclui `insertedChunks`, `insertedParaphrases`, `cacheChunks`, `cacheVectors`.
+
+`reload` é útil após aplicar a migration manualmente sem precisar reiniciar a JVM (mas exige re-upload se a migration adicionou tabelas vazias de paráfrase — caso típico em dev).
 
 ## CORS
 

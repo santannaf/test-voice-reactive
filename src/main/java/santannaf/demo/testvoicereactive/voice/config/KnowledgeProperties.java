@@ -6,6 +6,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public record KnowledgeProperties(
         int defaultTopK,
         double defaultThreshold,
-        int defaultMaxContextChars
+        int defaultMaxContextChars,
+        double scoreFloor,
+        int paraphrasesPerChunk,
+        int rrfK
 ) {
 }

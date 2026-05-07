@@ -5,6 +5,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import santannaf.demo.testvoicereactive.voice.config.KnowledgeProperties;
+import santannaf.demo.testvoicereactive.voice.dataproviders.client.OpenAIChatClient;
 import santannaf.demo.testvoicereactive.voice.dataproviders.client.OpenAIEmbeddingClient;
 import santannaf.demo.testvoicereactive.voice.dataproviders.repository.KnowledgeRepository;
 
@@ -18,11 +20,17 @@ public class IngestKnowledgeUseCase {
 
     private final KnowledgeRepository repository;
     private final OpenAIEmbeddingClient embeddingClient;
+    private final OpenAIChatClient chatClient;
+    private final KnowledgeProperties properties;
 
     public IngestKnowledgeUseCase(KnowledgeRepository repository,
-                                  OpenAIEmbeddingClient embeddingClient) {
+                                  OpenAIEmbeddingClient embeddingClient,
+                                  OpenAIChatClient chatClient,
+                                  KnowledgeProperties properties) {
         this.repository = repository;
         this.embeddingClient = embeddingClient;
+        this.chatClient = chatClient;
+        this.properties = properties;
     }
 
     public Mono<IngestReport> ingest(String source, String markdown) {
@@ -34,28 +42,59 @@ public class IngestKnowledgeUseCase {
             return Mono.error(new IllegalArgumentException("no sections found (need ## headers)"));
         }
 
-        log.info("KNOWLEDGE_INGEST_START source={} chunkCount={}", source, chunks.size());
-
-        var contents = chunks.stream().map(Chunk::content).toList();
+        var paraphrasesPerChunk = Math.max(0, properties.paraphrasesPerChunk());
+        log.info("KNOWLEDGE_INGEST_START source={} chunkCount={} paraphrasesPerChunk={}",
+                source, chunks.size(), paraphrasesPerChunk);
 
         return repository.deleteBySource(source)
                 .doOnNext(removed -> log.info("KNOWLEDGE_INGEST_DELETE_PREVIOUS source={} removed={}", source, removed))
-                .then(embeddingClient.embedBatch(contents))
-                .flatMap(embeddings -> persistAll(source, chunks, embeddings))
-                .flatMap(inserted -> repository.reloadCache().thenReturn(new IngestReport(source, inserted)));
+                .thenMany(Flux.fromIterable(chunks))
+                .concatMap(chunk -> ingestSingleChunk(source, chunk, paraphrasesPerChunk))
+                .reduce(new IngestCounters(0, 0), IngestCounters::merge)
+                .flatMap(counters -> repository.reloadCache()
+                        .thenReturn(new IngestReport(source, counters.chunks(), counters.paraphrases())));
     }
 
-    private Mono<Integer> persistAll(String source, List<Chunk> chunks, List<float[]> embeddings) {
-        if (chunks.size() != embeddings.size()) {
-            return Mono.error(new IllegalStateException(
-                    "chunk/embedding size mismatch chunks=" + chunks.size() + " embeddings=" + embeddings.size()));
+    private Mono<IngestCounters> ingestSingleChunk(String source, Chunk chunk, int paraphrasesPerChunk) {
+        var paraphraseSource = paraphrasesPerChunk == 0
+                ? Mono.just(List.<String>of())
+                : chatClient.paraphrase(chunk.section(), chunk.content(), paraphrasesPerChunk)
+                .onErrorResume(error -> {
+                    log.warn("KNOWLEDGE_INGEST_PARAPHRASE_FAILED section={} message={}",
+                            chunk.section(), error.getMessage());
+                    return Mono.just(List.of());
+                });
+
+        return paraphraseSource.flatMap(paraphrases -> {
+            var inputs = new ArrayList<String>(1 + paraphrases.size());
+            inputs.add(chunk.content());
+            inputs.addAll(paraphrases);
+
+            return embeddingClient.embedBatch(inputs)
+                    .flatMap(embeddings -> {
+                        if (embeddings.isEmpty()) {
+                            return Mono.error(new IllegalStateException("empty embedding batch for section " + chunk.section()));
+                        }
+                        var originalEmbedding = embeddings.getFirst();
+                        return repository.insert(source, chunk.section(), chunk.content(), originalEmbedding)
+                                .flatMap(knowledgeId -> persistParaphrases(knowledgeId, paraphrases, embeddings))
+                                .map(savedParaphrases -> new IngestCounters(1, savedParaphrases));
+                    });
+        });
+    }
+
+    private Mono<Integer> persistParaphrases(long knowledgeId, List<String> paraphrases, List<float[]> embeddings) {
+        if (paraphrases.isEmpty()) return Mono.just(0);
+        if (embeddings.size() < paraphrases.size() + 1) {
+            log.warn("KNOWLEDGE_INGEST_EMBEDDING_SIZE_MISMATCH knowledgeId={} paraphrases={} embeddings={}",
+                    knowledgeId, paraphrases.size(), embeddings.size());
         }
-        return Flux.range(0, chunks.size())
-                .concatMap(i -> repository.insert(
-                        source,
-                        chunks.get(i).section(),
-                        chunks.get(i).content(),
-                        embeddings.get(i)))
+        return Flux.range(0, paraphrases.size())
+                .concatMap(i -> {
+                    var embeddingIndex = i + 1;
+                    if (embeddingIndex >= embeddings.size()) return Mono.empty();
+                    return repository.insertParaphrase(knowledgeId, paraphrases.get(i), embeddings.get(embeddingIndex));
+                })
                 .count()
                 .map(Long::intValue);
     }
@@ -92,5 +131,11 @@ public class IngestKnowledgeUseCase {
 
     private record Chunk(String section, String content) {}
 
-    public record IngestReport(String source, int insertedChunks) {}
+    private record IngestCounters(int chunks, int paraphrases) {
+        IngestCounters merge(IngestCounters other) {
+            return new IngestCounters(this.chunks + other.chunks, this.paraphrases + other.paraphrases);
+        }
+    }
+
+    public record IngestReport(String source, int insertedChunks, int insertedParaphrases) {}
 }

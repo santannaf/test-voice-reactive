@@ -41,7 +41,7 @@ public class OpenAIEmbeddingClient {
     }
 
     public Mono<float[]> embed(String input) {
-        if (!properties.configured()) {
+        if (properties.notConfigured()) {
             return Mono.error(new IllegalStateException("OPENAI_API_KEY not configured"));
         }
         if (input == null || input.isBlank()) {
@@ -77,7 +77,7 @@ public class OpenAIEmbeddingClient {
     }
 
     public Mono<List<float[]>> embedBatch(List<String> inputs) {
-        if (!properties.configured()) {
+        if (properties.notConfigured()) {
             return Mono.error(new IllegalStateException("OPENAI_API_KEY not configured"));
         }
         if (inputs == null || inputs.isEmpty()) {

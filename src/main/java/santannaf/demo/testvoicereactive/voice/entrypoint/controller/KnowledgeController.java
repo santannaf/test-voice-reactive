@@ -50,7 +50,9 @@ public class KnowledgeController {
                 .map(report -> Map.<String, Object>of(
                         "source", report.source(),
                         "insertedChunks", report.insertedChunks(),
-                        "cacheSize", repository.snapshot().size()
+                        "insertedParaphrases", report.insertedParaphrases(),
+                        "cacheChunks", repository.distinctChunkCount(),
+                        "cacheVectors", repository.snapshot().size()
                 ))
                 .doOnError(error -> log.error("KNOWLEDGE_UPLOAD_ERROR filename={} message={}",
                         source, error.getMessage(), error));
@@ -87,8 +89,19 @@ public class KnowledgeController {
     @GetMapping("/status")
     public Map<String, Object> status() {
         return Map.of(
-                "cacheSize", repository.snapshot().size()
+                "cacheChunks", repository.distinctChunkCount(),
+                "cacheVectors", repository.snapshot().size()
         );
+    }
+
+    @PostMapping("/reload")
+    public Mono<Map<String, Object>> reload() {
+        log.info("KNOWLEDGE_CACHE_RELOAD_TRIGGERED");
+        return repository.reloadCache()
+                .thenReturn(Map.of(
+                        "cacheChunks", repository.distinctChunkCount(),
+                        "cacheVectors", repository.snapshot().size()
+                ));
     }
 
     private static String readAll(DataBuffer buffer) {
