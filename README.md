@@ -167,6 +167,21 @@ Resposta retornada pelo backend:
 - Recuperação híbrida: cosine bruta em Java + BM25 PT-BR no Postgres em paralelo (`Mono.zip`), fusão por RRF (k=60).
 - Cache LRU de embeddings de query (256 entradas, access-ordered).
 
+### Técnicas avançadas aplicadas
+
+Resumo das técnicas de RAG avançado adotadas (commit `300eb88`):
+
+1. **Paraphrase pre-indexing** — `gpt-4.1-nano` gera N=4 paráfrases por chunk no ingest. Cada paráfrase vira embedding próprio em `search_knowledge_paraphrase`. Cobre variação léxica sem custo runtime.
+2. **BM25 PT-BR** — busca esparsa sobre coluna `tsvector` portuguesa + índice GIN. Roda em paralelo ao embed via `Mono.zip`, dentro do orçamento HTTP existente.
+3. **Reciprocal Rank Fusion (k=60)** — funde rankings denso (cosine pgvector) e esparso (BM25) por rank, não por score. Dispensa normalização de escalas.
+4. **Score floor 0.30 + threshold 0.70** — corte duplo: descarta cosine sub-0.30 antes da fusão, exige confiança 0.70 para responder.
+5. **BM25 rescue rank ≤ 3** — top-3 BM25 entra mesmo se o cosine ficar abaixo do threshold. Salva consultas onde sinal léxico (siglas, nomes próprios, números) supera a paráfrase semântica.
+6. **Endpoint `/api/knowledge/reload`** + migration `001_hybrid_rag.sql` — operacionaliza re-ingest e recarga de cache sem restart.
+
+**Rejeitadas por custo runtime em cenário de voz:** HyDE, Cohere rerank, agentic routing. Cada ms extra rouba fluidez conversacional. Reservadas para pipelines não-voz.
+
+Substituiu o pipeline ingênuo (cosine bruteforce + threshold 0.55) do commit `c46673b`.
+
 ### Por que brute force agora
 
 Decisão deliberada para o estado atual do projeto:
